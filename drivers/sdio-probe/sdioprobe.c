@@ -17,7 +17,7 @@
 #include <ntstrsafe.h>
 
 #define PROBE_TAG 'bPdS'
-#define PROBE_VERSION 12
+#define PROBE_VERSION 13
 
 typedef struct _AP_ENT {
     UCHAR  Bssid[6];
@@ -52,6 +52,7 @@ typedef struct _DEV_CTX {
     ULONG                    NIntr;
     ULONG                    NFrames;
     ULONG                    NEvents;
+    ULONG                    CtlAttempts;
     BOOLEAN                  ScanDone;
     ULONG                    ApCount;
     AP_ENT                   Ap[24];
@@ -966,6 +967,8 @@ static VOID ServiceInts(_In_ PDEV_CTX c)
         st = F2Read(c, rx, 64);
         if (!NT_SUCCESS(st)) { Put(c, L"F2Rx_Err", (ULONG)st); return; }
         c->NFrames++;
+        if (c->FrCount < 8) { WCHAR n[16]; if (NT_SUCCESS(RtlStringCchPrintfW(n, 16, L"Fr%u_Hex", c->FrCount))) PutHex(c, n, rx, 32); }
+        c->FrCount++;
         len = Le16(rx); cs = Le16(rx + 2); sw = Le32(rx + 4);
         chan = (sw >> 8) & 0xF; off = sw >> 24;
         if (((len ^ cs) & 0xFFFF) != 0xFFFF || len < 12 || len > RX_BUF_SIZE) { PutHex(c, L"Rx_BadHex", rx, 64); return; }
@@ -1008,7 +1011,7 @@ static NTSTATUS CtlCall(_In_ PDEV_CTX c, _In_ ULONG cmd, _In_ BOOLEAN set, _In_r
 {
     UCHAR frame[512];
     ULONG dlen = set ? plen : (outlen > plen ? outlen : plen);
-    ULONG total = 28 + dlen, sendlen, ms;
+    ULONG total = 28 + dlen, sendlen, ms, attempt;
     NTSTATUS st;
 
     if (total > 504) return STATUS_BUFFER_TOO_SMALL;
@@ -1025,10 +1028,14 @@ static NTSTATUS CtlCall(_In_ PDEV_CTX c, _In_ ULONG cmd, _In_ BOOLEAN set, _In_r
     *(PULONG)&frame[24] = 0;
     if (plen != 0 && payload != NULL) RtlCopyMemory(&frame[28], payload, plen);
     c->RepGot = FALSE; c->RepLen = 0; c->RepStatus = 0;
-    st = F2Write(c, frame, sendlen);
-    if (!NT_SUCCESS(st)) return st;
-    c->TxSeq = (c->TxSeq + 1) & 0xFF;
-    for (ms = 0; ms < timeoutMs && !c->RepGot; ms++) { ServiceInts(c); if (!c->RepGot) Delay1ms(); }
+    for (attempt = 0; attempt < 3 && !c->RepGot; attempt++) {
+        *(PULONG)&frame[4] = (c->TxSeq & 0xFF) | (0UL << 8) | (12UL << 24);   /* a retry carries the next sequence number */
+        st = F2Write(c, frame, sendlen);
+        if (!NT_SUCCESS(st)) return st;
+        c->TxSeq = (c->TxSeq + 1) & 0xFF;
+        c->CtlAttempts++;
+        for (ms = 0; ms < (timeoutMs / 3) && !c->RepGot; ms++) { ServiceInts(c); if (!c->RepGot) Delay1ms(); }
+    }
     if (!c->RepGot) return STATUS_TIMEOUT;
     return (c->RepStatus == 0) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
@@ -1080,7 +1087,7 @@ static VOID LoadClm(_In_ PDEV_CTX c)
         *(PULONG)&buf[8]  = 0;                                        /* crc */
         RtlCopyMemory(&buf[12], clm + pos, n);
         st = VarSet(c, "clmload", buf, 12 + n);
-        if (!NT_SUCCESS(st)) { PutStep(c, L"Clm_Chunk_St", st, L"Clm_Chunk_At", pos); break; }
+        if (st != STATUS_SUCCESS) { PutStep(c, L"Clm_Chunk_St", st, L"Clm_Chunk_At", pos); break; }
         pos += n; chunks++;
     }
     Put(c, L"Clm_Chunks", chunks);
@@ -1114,7 +1121,7 @@ static VOID RunScan(_In_ PDEV_CTX c)
     c->ScanDone = FALSE; c->ApCount = 0;
     st = VarSet(c, "escan", p, sizeof(p));
     PutStep(c, L"Escan_St", st, L"Escan_Status", c->RepStatus);
-    if (!NT_SUCCESS(st)) return;
+    if (st != STATUS_SUCCESS) return;
     for (ms = 0; ms < 12000 && !c->ScanDone; ms++) { ServiceInts(c); if (!c->ScanDone) Delay1ms(); }
     Put(c, L"Scan_Done", c->ScanDone ? 1 : 0);
     Put(c, L"Scan_Ms", ms);
@@ -1168,7 +1175,8 @@ static VOID Ioctl4b(_In_ PDEV_CTX c)
     st = VarGet(c, "ver", 128);
     PutStep(c, L"Ver_St", st, L"Ver_Len", c->RepLen);
     if (c->RepLen != 0) PutStr(c, L"Ioctl_Ver", c->Rep, c->RepLen);
-    if (!NT_SUCCESS(st)) { Put(c, L"Stage", 61); return; }
+    Put(c, L"Ctl_Attempts", c->CtlAttempts);
+    if (st != STATUS_SUCCESS) { Put(c, L"Stage", 61); DumpShared(c); return; }
 
     if (GetU32(c, L"Scan", &scan) && scan == 1) {
         Put(c, L"Scan", 0);                                            /* one-shot */
@@ -1346,6 +1354,39 @@ static VOID RunProbe(_In_ PDEV_CTX Ctx)
 
 /* ---------- WDM plumbing ------------------------------------------------------ */
 
+
+static BOOLEAN IsKeepName(_In_reads_(chars) const WCHAR *n, _In_ ULONG chars)
+{
+    static const PCWSTR keep[] = { L"ProbeState", L"BootFw", L"Ioctl", L"Scan", L"ReadConsole" };
+    ULONG i;
+    for (i = 0; i < RTL_NUMBER_OF(keep); i++) {
+        UNICODE_STRING a, b;
+        RtlInitUnicodeString(&a, keep[i]);
+        b.Buffer = (PWSTR)n; b.Length = (USHORT)(chars * sizeof(WCHAR)); b.MaximumLength = b.Length;
+        if (RtlEqualUnicodeString(&a, &b, TRUE)) return TRUE;
+    }
+    return FALSE;
+}
+
+/* delete the values written by earlier runs so a new result is never mixed with an old one */
+static VOID ClearResults(_In_ PDEV_CTX c)
+{
+    UCHAR buf[256];
+    PKEY_VALUE_BASIC_INFORMATION bi = (PKEY_VALUE_BASIC_INFORMATION)buf;
+    ULONG idx = 0, len, guard = 0;
+    if (c->Key == NULL) return;
+    while (guard++ < 600) {
+        NTSTATUS st = ZwEnumerateValueKey(c->Key, idx, KeyValueBasicInformation, bi, sizeof(buf), &len);
+        if (!NT_SUCCESS(st)) break;
+        if (IsKeepName(bi->Name, bi->NameLength / sizeof(WCHAR))) { idx++; continue; }
+        {
+            UNICODE_STRING us;
+            us.Buffer = bi->Name; us.Length = (USHORT)bi->NameLength; us.MaximumLength = us.Length;
+            (VOID)ZwDeleteValueKey(c->Key, &us);                  /* indexes shift: do not advance */
+        }
+    }
+}
+
 static VOID DoProbe(_In_ PDEV_CTX ctx)
 {
     NTSTATUS st;
@@ -1361,6 +1402,7 @@ static VOID DoProbe(_In_ PDEV_CTX ctx)
         goto done;
     }
     Put(ctx, L"ProbeState", 1);
+    ClearResults(ctx);
     Put(ctx, L"Skipped_Prev_Incomplete", 0);
     Put(ctx, L"Ver", PROBE_VERSION);
 
