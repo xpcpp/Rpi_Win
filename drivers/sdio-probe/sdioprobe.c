@@ -17,7 +17,7 @@
 #include <ntstrsafe.h>
 
 #define PROBE_TAG 'bPdS'
-#define PROBE_VERSION 13
+#define PROBE_VERSION 14
 
 typedef struct _AP_ENT {
     UCHAR  Bssid[6];
@@ -53,6 +53,7 @@ typedef struct _DEV_CTX {
     ULONG                    NFrames;
     ULONG                    NEvents;
     ULONG                    CtlAttempts;
+    ULONG                    SmpCount;
     BOOLEAN                  ScanDone;
     ULONG                    ApCount;
     AP_ENT                   Ap[24];
@@ -1011,7 +1012,7 @@ static NTSTATUS CtlCall(_In_ PDEV_CTX c, _In_ ULONG cmd, _In_ BOOLEAN set, _In_r
 {
     UCHAR frame[512];
     ULONG dlen = set ? plen : (outlen > plen ? outlen : plen);
-    ULONG total = 28 + dlen, sendlen, ms, attempt;
+    ULONG total = 28 + dlen, sendlen, ms, attempt, maxAttempts;
     NTSTATUS st;
 
     if (total > 504) return STATUS_BUFFER_TOO_SMALL;
@@ -1028,13 +1029,29 @@ static NTSTATUS CtlCall(_In_ PDEV_CTX c, _In_ ULONG cmd, _In_ BOOLEAN set, _In_r
     *(PULONG)&frame[24] = 0;
     if (plen != 0 && payload != NULL) RtlCopyMemory(&frame[28], payload, plen);
     c->RepGot = FALSE; c->RepLen = 0; c->RepStatus = 0;
-    for (attempt = 0; attempt < 3 && !c->RepGot; attempt++) {
+    maxAttempts = set ? 1 : 3;                                        /* never run a SET twice (clmload would be appended twice) */
+    for (attempt = 0; attempt < maxAttempts && !c->RepGot; attempt++) {
+        UCHAR t = 0;
+        (VOID)Cmd52(c, c->Fn, F1_SLEEPCSR, TRUE, 0x01, &t);           /* KSO: keep the SDIO block awake */
+        (VOID)Cmd52(c, c->Fn, F1_CHIPCLKCSR, TRUE, 0x10, &t);         /* HT_AVAIL_REQ: keep the backplane clock on */
         *(PULONG)&frame[4] = (c->TxSeq & 0xFF) | (0UL << 8) | (12UL << 24);   /* a retry carries the next sequence number */
         st = F2Write(c, frame, sendlen);
         if (!NT_SUCCESS(st)) return st;
         c->TxSeq = (c->TxSeq + 1) & 0xFF;
         c->CtlAttempts++;
-        for (ms = 0; ms < (timeoutMs / 3) && !c->RepGot; ms++) { ServiceInts(c); if (!c->RepGot) Delay1ms(); }
+        for (ms = 0; ms < (timeoutMs / maxAttempts) && !c->RepGot; ms++) {
+            UCHAR clk = 0, slp = 0;
+            (VOID)Cmd52(c, c->Fn, F1_CHIPCLKCSR, FALSE, 0, &clk);      /* touch: also logged as a sample */
+            if (c->SmpCount < 6 && (ms == 2 || ms == 20 || ms == 100 || ms == 400)) {
+                ULONG ints = 0; WCHAR n[24];
+                (VOID)Cmd52(c, c->Fn, F1_SLEEPCSR, FALSE, 0, &slp);
+                (VOID)BpRead32(c, c->SdBase + SD_INTSTATUS, &ints);
+                if (NT_SUCCESS(RtlStringCchPrintfW(n, 24, L"Smp%u", c->SmpCount))) Put(c, n, (ints & 0xFFFFFF00UL) | ((ULONG)(clk & 0xF0)) | ((slp & 3) << 0));
+                c->SmpCount++;
+            }
+            ServiceInts(c);
+            if (!c->RepGot) Delay1ms();
+        }
     }
     if (!c->RepGot) return STATUS_TIMEOUT;
     return (c->RepStatus == 0) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
@@ -1142,7 +1159,7 @@ static VOID Ioctl4b(_In_ PDEV_CTX c)
     ULONG sdWrap = 0, i, scan = 0;
 
     Put(c, L"Stage", 50);
-    c->FrCount = 0; c->MbCount = 0; c->NIntr = 0; c->NFrames = 0; c->NEvents = 0; c->ReqId = 0x100;
+    c->FrCount = 0; c->MbCount = 0; c->NIntr = 0; c->NFrames = 0; c->NEvents = 0; c->ReqId = 0x100; c->SmpCount = 0; c->CtlAttempts = 0;
     if (!FindCore(c, CORE_SDIODEV, 0, &c->SdBase, &sdWrap)) { Put(c, L"F2_Cores", 0); return; }
 
     (VOID)Cmd52(c, c->Fn, F1_SLEEPCSR, TRUE, 0x01, &b);               /* KSO */
@@ -1162,6 +1179,8 @@ static VOID Ioctl4b(_In_ PDEV_CTX c)
 
     (VOID)Cmd52(c, 0, 0x210, TRUE, 0x00, &b);                         /* F2 block size 512 */
     (VOID)Cmd52(c, 0, 0x211, TRUE, 0x02, &b);
+    st = Cmd52(c, 0, 0x04, TRUE, 0x07, &b);                           /* CCCR IEN: master + F1 + F2 (like sdio_claim_irq) */
+    PutStep(c, L"Ien_St", st, L"Ien_Val", 0x07);
     st = BpWrite32(c, c->SdBase + SD_HOSTINTMASK, HOSTINTMASK_VAL);
     PutStep(c, L"F2_Mask_St", st, L"F2_Mask_Val", HOSTINTMASK_VAL);
     st = Cmd52(c, c->Fn, F1_WATERMARK, TRUE, 0x08, &b);
