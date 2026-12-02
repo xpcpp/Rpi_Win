@@ -17,7 +17,7 @@
 #include <ntstrsafe.h>
 
 #define PROBE_TAG 'bPdS'
-#define PROBE_VERSION 14
+#define PROBE_VERSION 15
 
 typedef struct _AP_ENT {
     UCHAR  Bssid[6];
@@ -54,6 +54,10 @@ typedef struct _DEV_CTX {
     ULONG                    NEvents;
     ULONG                    CtlAttempts;
     ULONG                    SmpCount;
+    ULONG                    NXmtReads;
+    ULONG                    LatCount;
+    ULONG                    XmtFirstMs;
+    ULONGLONG                CallT0;
     BOOLEAN                  ScanDone;
     ULONG                    ApCount;
     AP_ENT                   Ap[24];
@@ -858,6 +862,7 @@ out:
 #define SD_HOSTINTMASK      0x24
 #define SD_TOSBMAILBOXDATA  0x48
 #define I_HMB_FRAME_IND     0x40
+#define I_XMTDATA_AVAIL     0x00800000UL
 #define I_CHIPACTIVE        0x20000000UL
 #define HOSTINTMASK_VAL     (0xF0UL | I_CHIPACTIVE)
 #define F1_WATERMARK        0x10008
@@ -949,13 +954,18 @@ static VOID HandleEvent(_In_ PDEV_CTX c, _In_reads_bytes_(plen) const UCHAR *p, 
 static VOID ServiceInts(_In_ PDEV_CTX c)
 {
     ULONG v = 0, clear, mb = 0, sdBase = c->SdBase;
+    BOOLEAN xmt;
     PUCHAR rx = c->RxBuf;
     NTSTATUS st = BpRead32(c, sdBase + SD_INTSTATUS, &v);
     if (!NT_SUCCESS(st)) return;
     clear = v & HOSTINTMASK_VAL;
-    if (clear == 0) return;
-    c->NIntr++;
-    (VOID)BpWrite32(c, sdBase + SD_INTSTATUS, clear);                 /* write-1-to-clear */
+    xmt = (v & I_XMTDATA_AVAIL) != 0;
+    if (xmt && c->XmtFirstMs == 0xFFFFFFFF) c->XmtFirstMs = (ULONG)((KeQueryInterruptTime() - c->CallT0) / 10000);
+    if (clear == 0 && !xmt) return;
+    if (clear != 0) {
+        c->NIntr++;
+        (VOID)BpWrite32(c, sdBase + SD_INTSTATUS, clear);             /* write-1-to-clear */
+    }
 
     if (v & I_HMB_HOST_INT) {
         st = BpRead32(c, sdBase + SD_TOHOSTMAILBOXDATA, &mb);
@@ -963,8 +973,9 @@ static VOID ServiceInts(_In_ PDEV_CTX c)
         if (c->MbCount < 6) { WCHAR n[16]; if (NT_SUCCESS(RtlStringCchPrintfW(n, 16, L"Mb%u", c->MbCount))) Put(c, n, mb); }
         c->MbCount++;
     }
-    if (v & I_HMB_FRAME_IND) {
+    if ((v & I_HMB_FRAME_IND) || xmt) {
         ULONG len, cs, sw, chan, off, done;
+        if (!(v & I_HMB_FRAME_IND)) c->NXmtReads++;                    /* device TX FIFO has data but no FRAME_IND was raised */
         st = F2Read(c, rx, 64);
         if (!NT_SUCCESS(st)) { Put(c, L"F2Rx_Err", (ULONG)st); return; }
         c->NFrames++;
@@ -1012,7 +1023,7 @@ static NTSTATUS CtlCall(_In_ PDEV_CTX c, _In_ ULONG cmd, _In_ BOOLEAN set, _In_r
 {
     UCHAR frame[512];
     ULONG dlen = set ? plen : (outlen > plen ? outlen : plen);
-    ULONG total = 28 + dlen, sendlen, ms, attempt, maxAttempts;
+    ULONG total = 28 + dlen, sendlen;
     NTSTATUS st;
 
     if (total > 504) return STATUS_BUFFER_TOO_SMALL;
@@ -1029,29 +1040,40 @@ static NTSTATUS CtlCall(_In_ PDEV_CTX c, _In_ ULONG cmd, _In_ BOOLEAN set, _In_r
     *(PULONG)&frame[24] = 0;
     if (plen != 0 && payload != NULL) RtlCopyMemory(&frame[28], payload, plen);
     c->RepGot = FALSE; c->RepLen = 0; c->RepStatus = 0;
-    maxAttempts = set ? 1 : 3;                                        /* never run a SET twice (clmload would be appended twice) */
-    for (attempt = 0; attempt < maxAttempts && !c->RepGot; attempt++) {
+    {
         UCHAR t = 0;
+        ULONG it = 0, el = 0;
+        WCHAR n[24];
         (VOID)Cmd52(c, c->Fn, F1_SLEEPCSR, TRUE, 0x01, &t);           /* KSO: keep the SDIO block awake */
         (VOID)Cmd52(c, c->Fn, F1_CHIPCLKCSR, TRUE, 0x10, &t);         /* HT_AVAIL_REQ: keep the backplane clock on */
-        *(PULONG)&frame[4] = (c->TxSeq & 0xFF) | (0UL << 8) | (12UL << 24);   /* a retry carries the next sequence number */
+        *(PULONG)&frame[4] = (c->TxSeq & 0xFF) | (0UL << 8) | (12UL << 24);
         st = F2Write(c, frame, sendlen);
         if (!NT_SUCCESS(st)) return st;
         c->TxSeq = (c->TxSeq + 1) & 0xFF;
         c->CtlAttempts++;
-        for (ms = 0; ms < (timeoutMs / maxAttempts) && !c->RepGot; ms++) {
+        c->CallT0 = KeQueryInterruptTime();
+        c->XmtFirstMs = 0xFFFFFFFF;
+        for (;;) {                                                    /* real-time deadline, never resend (a resend duplicates the request) */
             UCHAR clk = 0, slp = 0;
-            (VOID)Cmd52(c, c->Fn, F1_CHIPCLKCSR, FALSE, 0, &clk);      /* touch: also logged as a sample */
-            if (c->SmpCount < 6 && (ms == 2 || ms == 20 || ms == 100 || ms == 400)) {
-                ULONG ints = 0; WCHAR n[24];
+            el = (ULONG)((KeQueryInterruptTime() - c->CallT0) / 10000);
+            if (c->RepGot || el >= timeoutMs) break;
+            (VOID)Cmd52(c, c->Fn, F1_CHIPCLKCSR, FALSE, 0, &clk);
+            if (c->SmpCount < 6 && (it == 2 || it == 10 || it == 40 || it == 200)) {
+                ULONG ints = 0;
                 (VOID)Cmd52(c, c->Fn, F1_SLEEPCSR, FALSE, 0, &slp);
                 (VOID)BpRead32(c, c->SdBase + SD_INTSTATUS, &ints);
                 if (NT_SUCCESS(RtlStringCchPrintfW(n, 24, L"Smp%u", c->SmpCount))) Put(c, n, (ints & 0xFFFFFF00UL) | ((ULONG)(clk & 0xF0)) | ((slp & 3) << 0));
                 c->SmpCount++;
             }
             ServiceInts(c);
+            it++;
             if (!c->RepGot) Delay1ms();
         }
+        if (c->LatCount < 24) {
+            if (NT_SUCCESS(RtlStringCchPrintfW(n, 24, L"Lat%u", c->LatCount))) Put(c, n, ((c->RepGot ? 1UL : 0UL) << 31) | (c->XmtFirstMs == 0xFFFFFFFF ? 0xFFFUL << 16 : (c->XmtFirstMs & 0xFFF) << 16) | (el & 0xFFFF));
+            c->LatCount++;
+        }
+        Put(c, L"Xmt_Reads", c->NXmtReads);
     }
     if (!c->RepGot) return STATUS_TIMEOUT;
     return (c->RepStatus == 0) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
@@ -1071,14 +1093,14 @@ static NTSTATUS VarGet(_In_ PDEV_CTX c, _In_ const char *name, _In_ ULONG outlen
 {
     UCHAR pl[64];
     ULONG n = BuildVar(pl, sizeof(pl), name, NULL, 0);
-    return CtlCall(c, 262 /* GET_VAR */, FALSE, pl, n, outlen, 2000);
+    return CtlCall(c, 262 /* GET_VAR */, FALSE, pl, n, outlen, 4000);
 }
 
 static NTSTATUS VarSet(_In_ PDEV_CTX c, _In_ const char *name, _In_reads_bytes_(dlen) const UCHAR *data, _In_ ULONG dlen)
 {
     UCHAR pl[500];
     ULONG n = BuildVar(pl, sizeof(pl), name, data, dlen);
-    return CtlCall(c, BRCMF_C_SET_VAR, TRUE, pl, n, 0, 3000);
+    return CtlCall(c, BRCMF_C_SET_VAR, TRUE, pl, n, 0, 4000);
 }
 
 static VOID LoadClm(_In_ PDEV_CTX c)
@@ -1159,7 +1181,7 @@ static VOID Ioctl4b(_In_ PDEV_CTX c)
     ULONG sdWrap = 0, i, scan = 0;
 
     Put(c, L"Stage", 50);
-    c->FrCount = 0; c->MbCount = 0; c->NIntr = 0; c->NFrames = 0; c->NEvents = 0; c->ReqId = 0x100; c->SmpCount = 0; c->CtlAttempts = 0;
+    c->FrCount = 0; c->MbCount = 0; c->NIntr = 0; c->NFrames = 0; c->NEvents = 0; c->ReqId = 0x100; c->SmpCount = 0; c->CtlAttempts = 0; c->NXmtReads = 0; c->LatCount = 0; c->XmtFirstMs = 0xFFFFFFFF; c->CallT0 = 0;
     if (!FindCore(c, CORE_SDIODEV, 0, &c->SdBase, &sdWrap)) { Put(c, L"F2_Cores", 0); return; }
 
     (VOID)Cmd52(c, c->Fn, F1_SLEEPCSR, TRUE, 0x01, &b);               /* KSO */
