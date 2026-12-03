@@ -67,7 +67,7 @@ NTSTATUS EvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Resources, 
 VOID EvtWifiSendCommand(_In_ WDFDEVICE Device, _In_ WIFIREQUEST Request)
 {
     UNREFERENCED_PARAMETER(Device);
-    WifiRequestComplete(Request, STATUS_NOT_SUPPORTED);
+    WifiRequestComplete(Request, STATUS_NOT_SUPPORTED, 0);
 }
 
 NTSTATUS EvtWifiCreateWfdDevice(_In_ WDFDEVICE Device, _In_ WIFIDIRECT_DEVICE_INIT *WifiDirectDeviceInit)
