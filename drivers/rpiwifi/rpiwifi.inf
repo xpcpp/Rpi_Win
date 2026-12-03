@@ -1,0 +1,58 @@
+;
+; rpiwifi.inf - M5b skeleton: WiFiCx client driver for the Pi 4/400 onboard WiFi (software device ROOT\RPIWIFI for now)
+;
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=Net
+ClassGuid={4d36e972-e325-11ce-bfc1-08002be10318}
+Provider=%ManufacturerName%
+CatalogFile=rpiwifi.cat
+DriverVer=01/01/2026,1.0.0.0
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rpiwifi.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTarm64
+
+[Standard.NTarm64]
+%DeviceDesc%=RpiWifi_Device, ROOT\RPIWIFI
+
+[RpiWifi_Device.NT]
+Characteristics = 0x1
+*IfType = 71
+*MediaType = 16
+*PhysicalMediaType = 9
+CopyFiles = Drivers_Dir
+
+[Drivers_Dir]
+rpiwifi.sys
+
+[RpiWifi_Device.NT.Services]
+AddService = rpiwifi, 0x00000002, RpiWifi_Service_Inst
+
+[RpiWifi_Service_Inst]
+DisplayName    = %DeviceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %13%\rpiwifi.sys
+
+[RpiWifi_Device.NT.Wdf]
+KmdfService = rpiwifi, RpiWifi_wdfsect
+
+[RpiWifi_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ManufacturerName = "Rpi_Win"
+DiskName = "rpiwifi installation disk"
+DeviceDesc = "Raspberry Pi 4/400 Wi-Fi (WiFiCx skeleton)"
