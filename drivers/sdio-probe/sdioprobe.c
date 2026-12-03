@@ -58,6 +58,7 @@ typedef struct _DEV_CTX {
     ULONG                    JevCount;
     ULONG                    LinkEvents;
     BOOLEAN                  LinkUp;
+    BOOLEAN                  Keyed;
     ULONG                    LatCount;
     ULONG                    XmtFirstMs;
     ULONGLONG                CallT0;
@@ -930,6 +931,7 @@ static VOID HandleEvent(_In_ PDEV_CTX c, _In_reads_bytes_(plen) const UCHAR *p, 
         ULONG reason = Be32(p + 36);
         if (c->JevCount < 16) { WCHAR n[16]; if (NT_SUCCESS(RtlStringCchPrintfW(n, 16, L"Jev%u", c->JevCount))) Put(c, n, (type << 24) | ((status & 0xFF) << 16) | (reason & 0xFFFF)); }
         c->JevCount++;
+        if (type == 46 && status == 6) c->Keyed = TRUE;               /* WLC_SUP_KEYED: 4-way handshake done */
         if (type == 16) { USHORT fl = (USHORT)((p[26] << 8) | p[27]); c->LinkEvents++; c->LinkUp = (fl & 1) ? TRUE : FALSE; }
         return;
     }
@@ -1166,6 +1168,9 @@ static VOID RunJoin(_In_ PDEV_CTX c)
     Put(c, L"J_Ssid_Len", ssidLen); Put(c, L"J_Pass_Len", passLen);
     if (ssidLen == 0 || passLen < 8) return;
 
+    v = 1;                                                            /* infrastructure BSS (without it the firmware starts an IBSS) */
+    st = CtlCall(c, 20 /* SET_INFRA */, TRUE, (PUCHAR)&v, 4, 0, 4000);
+    PutStep(c, L"J_Infra_St", st, L"J_Infra_Status", c->RepStatus);
     v = 4;                                                            /* WSEC_AES_ENABLED */
     st = CtlCall(c, 134 /* SET_WSEC */, TRUE, (PUCHAR)&v, 4, 0, 4000);
     PutStep(c, L"J_Wsec_St", st, L"J_Wsec_Status", c->RepStatus);
@@ -1175,9 +1180,14 @@ static VOID RunJoin(_In_ PDEV_CTX c)
     v = 0;                                                            /* open-system 802.11 auth */
     st = CtlCall(c, 22 /* SET_AUTH */, TRUE, (PUCHAR)&v, 4, 0, 4000);
     PutStep(c, L"J_Auth_St", st, L"J_Auth_Status", c->RepStatus);
-    *(PULONG)&d[0] = 0; *(PULONG)&d[4] = 1;                           /* bsscfg 0, sup_wpa = 1 */
-    st = VarSet(c, "bsscfg:sup_wpa", d, 8);
+    v = 1;                                                            /* internal WPA supplicant on: plain iovar first */
+    st = VarSet(c, "sup_wpa", (PUCHAR)&v, 4);
     PutStep(c, L"J_Sup_St", st, L"J_Sup_Status", c->RepStatus);
+    if (st != STATUS_SUCCESS) {
+        *(PULONG)&d[0] = 0; *(PULONG)&d[4] = 1;                       /* fallback: bsscfg 0, sup_wpa = 1 */
+        st = VarSet(c, "bsscfg:sup_wpa", d, 8);
+        PutStep(c, L"J_Sup2_St", st, L"J_Sup2_Status", c->RepStatus);
+    }
 
     RtlZeroMemory(pmk, sizeof(pmk));
     *(PUSHORT)&pmk[0] = (USHORT)passLen;
@@ -1194,8 +1204,9 @@ static VOID RunJoin(_In_ PDEV_CTX c)
     st = CtlCall(c, 26 /* SET_SSID: start the join */, TRUE, sj, sizeof(sj), 0, 4000);
     PutStep(c, L"J_Ssid_St", st, L"J_Ssid_Status", c->RepStatus);
     if (st != STATUS_SUCCESS) return;
-    for (i = 0; i < 1000 && !c->LinkUp; i++) { ServiceInts(c); if (!c->LinkUp) Delay1ms(); }
+    for (i = 0; i < 1000 && !(c->LinkUp && c->Keyed); i++) { ServiceInts(c); if (!(c->LinkUp && c->Keyed)) Delay1ms(); }
     Put(c, L"J_Link", c->LinkUp ? 1 : 0);
+    Put(c, L"J_Keyed", c->Keyed ? 1 : 0);
     Put(c, L"J_Wait_It", i);
     Put(c, L"J_Link_Evts", c->LinkEvents);
     Put(c, L"J_Events", c->JevCount);
@@ -1252,7 +1263,7 @@ static VOID Ioctl4b(_In_ PDEV_CTX c)
     ULONG sdWrap = 0, i, scan = 0, join = 0;
 
     Put(c, L"Stage", 50);
-    c->FrCount = 0; c->MbCount = 0; c->NIntr = 0; c->NFrames = 0; c->NEvents = 0; c->ReqId = 0x100; c->SmpCount = 0; c->CtlAttempts = 0; c->NXmtReads = 0; c->JevCount = 0; c->LinkEvents = 0; c->LinkUp = FALSE; c->LatCount = 0; c->XmtFirstMs = 0xFFFFFFFF; c->CallT0 = 0;
+    c->FrCount = 0; c->MbCount = 0; c->NIntr = 0; c->NFrames = 0; c->NEvents = 0; c->ReqId = 0x100; c->SmpCount = 0; c->CtlAttempts = 0; c->NXmtReads = 0; c->JevCount = 0; c->LinkEvents = 0; c->LinkUp = FALSE; c->Keyed = FALSE; c->LatCount = 0; c->XmtFirstMs = 0xFFFFFFFF; c->CallT0 = 0;
     if (!FindCore(c, CORE_SDIODEV, 0, &c->SdBase, &sdWrap)) { Put(c, L"F2_Cores", 0); return; }
 
     (VOID)Cmd52(c, c->Fn, F1_SLEEPCSR, TRUE, 0x01, &b);               /* KSO */
