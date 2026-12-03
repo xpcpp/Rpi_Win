@@ -133,7 +133,7 @@ jobs:
         continue-on-error: true
         run: |
           # the Pi runs Windows 11 22H2 (22621): find out which Cx versions its in-box WifiCx/NetAdapterCx accept
-          $variants = @(@('w10n21','1.0','1'), @('w10n22','1.0','2'), @('w10n23','1.0','3'), @('w11n21','1.1','1'), @('w11n22','1.1','2'), @('w11n23','1.1','3'))
+          $variants = @(@('w10n21','1.0','1'), @('w10n22','1.0','2'), @('w10n23','1.0','3'))
           $built = 0
           foreach ($v in $variants) {
             $tag,$wv,$nm = $v
@@ -211,6 +211,7 @@ jobs:
           New-Item -ItemType Directory wdkhdr | Out-Null
           Get-ChildItem "$kit\Include\$env:KIT_BUILD" -Recurse -Include 'wificx*.h','dot11wificx*.h','netadapter*.h','netdevice.h','netpacketqueue.h','nettxqueue.h','netrxqueue.h','netconfiguration.h','exemptionaction*.h','wditypes.hpp','dot11wdi.h' -ErrorAction SilentlyContinue |
             ForEach-Object { Copy-Item $_.FullName ("wdkhdr\" + $_.Name) -Force }
+          Get-ChildItem "$kit\Include\$env:KIT_BUILD\km\wificx\1.0" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName ("wdkhdr\\w10_" + $_.Name) -Force }
           Get-ChildItem "$kit\build" -Recurse -Include '*NetAdapter*','*WiFi*','*Wifi*' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName ("wdkhdr\build_" + $_.Name) -Force }
           Get-ChildItem "$kit\Lib\$env:KIT_BUILD" -Recurse -Include '*netadapter*','*wificx*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName | Out-File wdkhdr\_libs.txt -Append }
           Get-ChildItem "$kit\Include\$env:KIT_BUILD" -Recurse -Include 'wificx*','wififuncenum*','dot11wificx*','netadaptercx*','wdi*' -ErrorAction SilentlyContinue |
