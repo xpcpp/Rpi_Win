@@ -128,17 +128,34 @@ jobs:
             /v:m "/flp1:logfile=errors-probe.log;errorsonly;verbosity=quiet" "/flp2:logfile=full-probe.log;verbosity=normal"
           exit $LASTEXITCODE
 
-      - name: Build rpiwifi (ARM64, KMDF NetAdapterCx WiFiCx client)
+      - name: Build rpiwifi variants (ARM64, KMDF NetAdapterCx WiFiCx client; WiFiCx x NetAdapterCx version matrix)
         id: build_wifi
         continue-on-error: true
         run: |
-          msbuild drivers\rpiwifi\rpiwifi.vcxproj `
-            /p:Configuration=$env:CONFIG /p:Platform=$env:PLATFORM `
-            /p:WindowsTargetPlatformVersion=$env:KIT_BUILD `
-            /p:SignMode=Off /p:EnableInf2cat=false /p:TreatWarningAsError=false /p:RunCodeAnalysis=false `
-            /p:ApiValidator_Enable=false /p:EnableInfVerif=false /p:InfVerif_Enable=false `
-            /v:m "/flp1:logfile=errors-wifi.log;errorsonly;verbosity=quiet" "/flp2:logfile=full-wifi.log;verbosity=normal"
-          exit $LASTEXITCODE
+          # the Pi runs Windows 11 22H2 (22621): find out which Cx versions its in-box WifiCx/NetAdapterCx accept
+          $variants = @(@('w10n21','1.0','1'), @('w10n22','1.0','2'), @('w10n23','1.0','3'), @('w11n21','1.1','1'), @('w11n22','1.1','2'), @('w11n23','1.1','3'))
+          $built = 0
+          foreach ($v in $variants) {
+            $tag,$wv,$nm = $v
+            $d = "build_wifi\$tag"
+            New-Item -ItemType Directory $d -Force | Out-Null
+            Copy-Item drivers\rpiwifi\rpiwifi.c "$d\rpiwifi$tag.c"
+            (Get-Content drivers\rpiwifi\rpiwifi.vcxproj -Raw) `
+              -replace '<WIFI_VERSION>[^<]*</WIFI_VERSION>', "<WIFI_VERSION>$wv</WIFI_VERSION>" `
+              -replace '<NETADAPTER_VERSION_MINOR>[^<]*</NETADAPTER_VERSION_MINOR>', "<NETADAPTER_VERSION_MINOR>$nm</NETADAPTER_VERSION_MINOR>" `
+              -creplace 'rpiwifi', "rpiwifi$tag" | Set-Content "$d\rpiwifi$tag.vcxproj" -Encoding UTF8
+            (Get-Content drivers\rpiwifi\rpiwifi.inf -Raw) -creplace 'rpiwifi', "rpiwifi$tag" | Set-Content "$d\rpiwifi$tag.inf" -Encoding ASCII
+            msbuild "$d\rpiwifi$tag.vcxproj" `
+              /p:Configuration=$env:CONFIG /p:Platform=$env:PLATFORM `
+              /p:WindowsTargetPlatformVersion=$env:KIT_BUILD `
+              /p:SignMode=Off /p:EnableInf2cat=false /p:TreatWarningAsError=false /p:RunCodeAnalysis=false `
+              /p:ApiValidator_Enable=false /p:EnableInfVerif=false /p:InfVerif_Enable=false `
+              /v:m "/flp1:logfile=errors-wifi.log;errorsonly;verbosity=quiet;append" "/flp2:logfile=full-wifi.log;verbosity=normal;append"
+            if (Test-Path "$d\ARM64\Release\rpiwifi$tag.sys") { $built++; Write-Host "built variant $tag (WiFiCx $wv / NetAdapterCx 2.$nm)" } else { Write-Host "::warning::variant $tag did not build" }
+          }
+          Write-Host "variants built: $built"
+          if ($built -eq 0) { exit 1 }
+          exit 0
 
       - name: Report build errors as annotations
         if: steps.build.outcome == 'failure' || steps.build_probe.outcome == 'failure' || steps.build_wifi.outcome == 'failure'
@@ -181,10 +198,13 @@ jobs:
                  Where-Object FullName -match 'ARM64' | Select-Object -First 1
             if ($f) { Copy-Item $f.FullName dist\sdiofn\ } else { Write-Host "::warning::sdioprobe output missing: $n" }
           }
-          foreach ($n in 'rpiwifi.sys','rpiwifi.inf','rpiwifi.pdb') {
-            $f = Get-ChildItem drivers\rpiwifi -Recurse -Filter $n -ErrorAction SilentlyContinue |
-                 Where-Object FullName -match 'ARM64' | Select-Object -First 1
-            if ($f) { Copy-Item $f.FullName dist\wifi\ } else { Write-Host "::warning::rpiwifi output missing: $n" }
+          foreach ($vd in Get-ChildItem build_wifi -Directory -ErrorAction SilentlyContinue) {
+            $tag = $vd.Name
+            New-Item -ItemType Directory "dist\wifi\$tag" -Force | Out-Null
+            foreach ($n in "rpiwifi$tag.sys","rpiwifi$tag.inf","rpiwifi$tag.pdb") {
+              $f = Get-ChildItem $vd.FullName -Recurse -Filter $n -ErrorAction SilentlyContinue | Where-Object FullName -match 'ARM64' | Select-Object -First 1
+              if ($f) { Copy-Item $f.FullName "dist\wifi\$tag\" } else { Write-Host "::warning::rpiwifi output missing: $tag/$n" }
+            }
           }
           # WDK headers/props the WiFiCx work is written against (published as a second release asset)
           $kit = "${env:ProgramFiles(x86)}\Windows Kits\10"
@@ -214,7 +234,8 @@ jobs:
           $signtool = "$kits\x64\signtool.exe"
           $inf2cat = "$kits\x86\Inf2Cat.exe"
           if (-not (Test-Path $signtool) -or -not (Test-Path $inf2cat)) { throw "signtool/Inf2Cat not found in $kits" }
-          foreach ($d in 'dist\sdhc','dist\sdiofn','dist\wifi') {
+          $signDirs = @('dist\sdhc','dist\sdiofn') + @(Get-ChildItem dist\wifi -Directory -ErrorAction SilentlyContinue | ForEach-Object { "dist\wifi\$($_.Name)" })
+          foreach ($d in $signDirs) {
             $sys = Get-ChildItem $d -Filter *.sys -ErrorAction SilentlyContinue | Select-Object -First 1
             if (-not $sys) { Write-Host "skip $d (no .sys)"; continue }
             & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint $sys.FullName
