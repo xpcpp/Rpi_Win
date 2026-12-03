@@ -193,6 +193,12 @@ jobs:
             ForEach-Object { Copy-Item $_.FullName ("wdkhdr\" + $_.Name) -Force }
           Get-ChildItem "$kit\build" -Recurse -Include '*NetAdapter*','*WiFi*','*Wifi*' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName ("wdkhdr\build_" + $_.Name) -Force }
           Get-ChildItem "$kit\Lib\$env:KIT_BUILD" -Recurse -Include '*netadapter*','*wificx*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName | Out-File wdkhdr\_libs.txt -Append }
+          Get-ChildItem "$kit\Include\$env:KIT_BUILD" -Recurse -Include 'wificx*','wififuncenum*','dot11wificx*','netadaptercx*','wdi*' -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName; if (-not (Test-Path ("wdkhdr\" + $_.Name))) { Copy-Item $_.FullName ("wdkhdr\" + $_.Name) -Force } } | Out-File wdkhdr\_hdrpaths.txt
+          Get-ChildItem "$kit\build" -Recurse -Include *.props,*.targets -ErrorAction SilentlyContinue |
+            Select-String -Pattern 'wificx' -List | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line.Trim())" } | Out-File wdkhdr\_buildprops.txt
+          Get-ChildItem "$kit\build" -Recurse -Include *.props,*.targets -ErrorAction SilentlyContinue |
+            Select-String -Pattern 'NetAdapter' -List | ForEach-Object { $_.Path } | Out-File wdkhdr\_buildprops_netadapter_files.txt
           Compress-Archive -Path wdkhdr\* -DestinationPath wdk-headers.zip -Force
           Get-ChildItem dist -Recurse | Format-Table FullName,Length
 
