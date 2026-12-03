@@ -74,7 +74,8 @@ static NTSTATUS SetCapabilities(_In_ WDFDEVICE Device)
     FillRates(&g_PhyInfo[1], WDI_PHY_TYPE_ERP,    r11g, RTL_NUMBER_OF(r11g));
     FillRates(&g_PhyInfo[2], WDI_PHY_TYPE_OFDM,   r11g, RTL_NUMBER_OF(r11g));
     FillRates(&g_PhyInfo[3], WDI_PHY_TYPE_HT,     r11n, RTL_NUMBER_OF(r11n));
-    WIFI_PHY_CAPABILITIES_INIT(&phy);
+    RtlZeroMemory(&phy, sizeof(phy));                                 /* WiFiCx 1.0 headers have no *_INIT helper for PHY/band caps */
+    phy.Size = sizeof(phy);
     phy.NumPhyTypes = RTL_NUMBER_OF(g_PhyInfo);
     phy.PhyInfoList = g_PhyInfo;
     st = WifiDeviceSetPhyCapabilities(Device, &phy);
@@ -91,7 +92,8 @@ static NTSTATUS SetCapabilities(_In_ WDFDEVICE Device)
     g_BandInfo[1].NumValidPhyTypes = RTL_NUMBER_OF(g_PhyList5); g_BandInfo[1].ValidPhyTypeList = g_PhyList5;
     g_BandInfo[1].NumValidChannelTypes = RTL_NUMBER_OF(g_Chan5); g_BandInfo[1].ValidChannelTypes = g_Chan5;
     g_BandInfo[1].NumChannelWidths = 1; g_BandInfo[1].ChannelWidthList = g_Width20;
-    WIFI_BAND_CAPABILITIES_INIT(&band);
+    RtlZeroMemory(&band, sizeof(band));
+    band.Size = sizeof(band);
     band.NumBands = RTL_NUMBER_OF(g_BandInfo);
     band.BandInfoList = g_BandInfo;
     st = WifiDeviceSetBandCapabilities(Device, &band);
@@ -191,7 +193,7 @@ NTSTATUS EvtWifiCreateAdapter(_In_ WDFDEVICE Device, _Inout_ NETADAPTER_INIT *Ad
     NetAdapterSetLinkLayerMtuSize(adapter, 1500);
     NET_ADAPTER_TX_CAPABILITIES_INIT(&txCap, 1);
     NET_ADAPTER_RX_CAPABILITIES_INIT_SYSTEM_MANAGED(&rxCap, 1600, 1);
-    NetAdapterSetDatapathCapabilities(adapter, &txCap, &rxCap);
+    NetAdapterSetDataPathCapabilities(adapter, &txCap, &rxCap);
     NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&addr, 6, g_Mac);
     NetAdapterSetPermanentLinkLayerAddress(adapter, &addr);
     NetAdapterSetCurrentLinkLayerAddress(adapter, &addr);
