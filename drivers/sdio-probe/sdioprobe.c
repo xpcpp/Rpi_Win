@@ -17,7 +17,7 @@
 #include <ntstrsafe.h>
 
 #define PROBE_TAG 'bPdS'
-#define PROBE_VERSION 15
+#define PROBE_VERSION 16
 
 typedef struct _AP_ENT {
     UCHAR  Bssid[6];
@@ -55,6 +55,9 @@ typedef struct _DEV_CTX {
     ULONG                    CtlAttempts;
     ULONG                    SmpCount;
     ULONG                    NXmtReads;
+    ULONG                    JevCount;
+    ULONG                    LinkEvents;
+    BOOLEAN                  LinkUp;
     ULONG                    LatCount;
     ULONG                    XmtFirstMs;
     ULONGLONG                CallT0;
@@ -923,7 +926,13 @@ static VOID HandleEvent(_In_ PDEV_CTX c, _In_reads_bytes_(plen) const UCHAR *p, 
     d = p + 72;
     if (c->NEvents < 12) { WCHAR n[16]; if (NT_SUCCESS(RtlStringCchPrintfW(n, 16, L"Ev%u", c->NEvents))) Put(c, n, (type << 8) | (status & 0xFF)); }
     c->NEvents++;
-    if (type != BRCMF_E_ESCAN_RESULT) return;
+    if (type != BRCMF_E_ESCAN_RESULT) {                            /* join / link / supplicant events: ((type<<24)|(status<<16)|reason) */
+        ULONG reason = Be32(p + 36);
+        if (c->JevCount < 16) { WCHAR n[16]; if (NT_SUCCESS(RtlStringCchPrintfW(n, 16, L"Jev%u", c->JevCount))) Put(c, n, (type << 24) | ((status & 0xFF) << 16) | (reason & 0xFFFF)); }
+        c->JevCount++;
+        if (type == 16) { USHORT fl = (USHORT)((p[26] << 8) | p[27]); c->LinkEvents++; c->LinkUp = (fl & 1) ? TRUE : FALSE; }
+        return;
+    }
     if (status == 0) c->ScanDone = TRUE;                           /* BRCMF_E_STATUS_SUCCESS: scan finished */
     if (dlen < 12 || 72 + dlen > plen) return;
     {
@@ -1137,6 +1146,68 @@ static VOID LoadClm(_In_ PDEV_CTX c)
     ExFreePoolWithTag(clm, PROBE_TAG);
 }
 
+/* M4d: join a WPA2-PSK network. Credentials come from C:\rpiwin\join.txt ("ssid\npassphrase"), never from the repo. */
+static VOID RunJoin(_In_ PDEV_CTX c)
+{
+    PUCHAR f = NULL;
+    ULONG flen = 0, i, ssidLen = 0, passLen = 0, v;
+    UCHAR ssid[32], pass[64], d[8], pmk[68], sj[36];
+    NTSTATUS st;
+
+    Put(c, L"Stage", 70);
+    st = ReadFileAll(L"\\??\\C:\\rpiwin\\join.txt", &f, &flen);
+    PutStep(c, L"J_File_St", st, L"J_File_Len", flen);
+    if (!NT_SUCCESS(st)) return;
+    for (i = 0; i < flen && f[i] != '\n' && f[i] != '\r' && ssidLen < 32; i++) ssid[ssidLen++] = f[i];
+    while (i < flen && (f[i] == '\n' || f[i] == '\r')) i++;
+    for (; i < flen && f[i] != '\n' && f[i] != '\r' && passLen < 63; i++) pass[passLen++] = f[i];
+    RtlSecureZeroMemory(f, flen);
+    ExFreePoolWithTag(f, PROBE_TAG);
+    Put(c, L"J_Ssid_Len", ssidLen); Put(c, L"J_Pass_Len", passLen);
+    if (ssidLen == 0 || passLen < 8) return;
+
+    v = 4;                                                            /* WSEC_AES_ENABLED */
+    st = CtlCall(c, 134 /* SET_WSEC */, TRUE, (PUCHAR)&v, 4, 0, 4000);
+    PutStep(c, L"J_Wsec_St", st, L"J_Wsec_Status", c->RepStatus);
+    v = 0x80;                                                         /* WPA2_AUTH_PSK */
+    st = CtlCall(c, 165 /* SET_WPA_AUTH */, TRUE, (PUCHAR)&v, 4, 0, 4000);
+    PutStep(c, L"J_Wpa_St", st, L"J_Wpa_Status", c->RepStatus);
+    v = 0;                                                            /* open-system 802.11 auth */
+    st = CtlCall(c, 22 /* SET_AUTH */, TRUE, (PUCHAR)&v, 4, 0, 4000);
+    PutStep(c, L"J_Auth_St", st, L"J_Auth_Status", c->RepStatus);
+    *(PULONG)&d[0] = 0; *(PULONG)&d[4] = 1;                           /* bsscfg 0, sup_wpa = 1 */
+    st = VarSet(c, "bsscfg:sup_wpa", d, 8);
+    PutStep(c, L"J_Sup_St", st, L"J_Sup_Status", c->RepStatus);
+
+    RtlZeroMemory(pmk, sizeof(pmk));
+    *(PUSHORT)&pmk[0] = (USHORT)passLen;
+    *(PUSHORT)&pmk[2] = 1;                                            /* BRCMF_WSEC_PASSPHRASE */
+    RtlCopyMemory(&pmk[4], pass, passLen);
+    st = CtlCall(c, 268 /* SET_WSEC_PMK */, TRUE, pmk, sizeof(pmk), 0, 4000);
+    PutStep(c, L"J_Pmk_St", st, L"J_Pmk_Status", c->RepStatus);
+    RtlSecureZeroMemory(pmk, sizeof(pmk)); RtlSecureZeroMemory(pass, sizeof(pass));
+
+    RtlZeroMemory(sj, sizeof(sj));
+    *(PULONG)&sj[0] = ssidLen;
+    RtlCopyMemory(&sj[4], ssid, ssidLen);
+    c->LinkUp = FALSE;
+    st = CtlCall(c, 26 /* SET_SSID: start the join */, TRUE, sj, sizeof(sj), 0, 4000);
+    PutStep(c, L"J_Ssid_St", st, L"J_Ssid_Status", c->RepStatus);
+    if (st != STATUS_SUCCESS) return;
+    for (i = 0; i < 1000 && !c->LinkUp; i++) { ServiceInts(c); if (!c->LinkUp) Delay1ms(); }
+    Put(c, L"J_Link", c->LinkUp ? 1 : 0);
+    Put(c, L"J_Wait_It", i);
+    Put(c, L"J_Link_Evts", c->LinkEvents);
+    Put(c, L"J_Events", c->JevCount);
+    if (c->LinkUp) {
+        for (i = 0; i < 200; i++) { ServiceInts(c); Delay1ms(); }      /* let PSK_SUP / key events arrive */
+        st = CtlCall(c, 23 /* GET_BSSID */, FALSE, NULL, 0, 6, 4000);
+        PutStep(c, L"J_Bssid_St", st, L"J_Bssid_Len", c->RepLen);
+        if (c->RepLen >= 6) PutHex(c, L"J_Bssid", c->Rep, 6);
+        Put(c, L"J_Events2", c->JevCount);
+    }
+}
+
 static VOID RunScan(_In_ PDEV_CTX c)
 {
     UCHAR p[8 + 64 + 2];
@@ -1178,10 +1249,10 @@ static VOID Ioctl4b(_In_ PDEV_CTX c)
 {
     NTSTATUS st;
     UCHAR b = 0, rdy = 0;
-    ULONG sdWrap = 0, i, scan = 0;
+    ULONG sdWrap = 0, i, scan = 0, join = 0;
 
     Put(c, L"Stage", 50);
-    c->FrCount = 0; c->MbCount = 0; c->NIntr = 0; c->NFrames = 0; c->NEvents = 0; c->ReqId = 0x100; c->SmpCount = 0; c->CtlAttempts = 0; c->NXmtReads = 0; c->LatCount = 0; c->XmtFirstMs = 0xFFFFFFFF; c->CallT0 = 0;
+    c->FrCount = 0; c->MbCount = 0; c->NIntr = 0; c->NFrames = 0; c->NEvents = 0; c->ReqId = 0x100; c->SmpCount = 0; c->CtlAttempts = 0; c->NXmtReads = 0; c->JevCount = 0; c->LinkEvents = 0; c->LinkUp = FALSE; c->LatCount = 0; c->XmtFirstMs = 0xFFFFFFFF; c->CallT0 = 0;
     if (!FindCore(c, CORE_SDIODEV, 0, &c->SdBase, &sdWrap)) { Put(c, L"F2_Cores", 0); return; }
 
     (VOID)Cmd52(c, c->Fn, F1_SLEEPCSR, TRUE, 0x01, &b);               /* KSO */
@@ -1229,7 +1300,10 @@ static VOID Ioctl4b(_In_ PDEV_CTX c)
 
         {   UCHAR mask[18];                                            /* event_msgs: only E_ESCAN_RESULT (69) */
             RtlZeroMemory(mask, sizeof(mask));
-            mask[BRCMF_E_ESCAN_RESULT / 8] |= (UCHAR)(1u << (BRCMF_E_ESCAN_RESULT % 8));
+            {   static const UCHAR evs[] = { 0, 1, 3, 5, 6, 7, 11, 12, 16, 46, BRCMF_E_ESCAN_RESULT };   /* SET_SSID JOIN AUTH DEAUTH(+IND) ASSOC DISASSOC(+IND) LINK PSK_SUP ESCAN */
+                ULONG e;
+                for (e = 0; e < sizeof(evs); e++) mask[evs[e] / 8] |= (UCHAR)(1u << (evs[e] % 8));
+            }
             st = VarSet(c, "event_msgs", mask, sizeof(mask));
             PutStep(c, L"EvMask_St", st, L"EvMask_Status", c->RepStatus);
         }
@@ -1239,6 +1313,7 @@ static VOID Ioctl4b(_In_ PDEV_CTX c)
 
         RunScan(c);
         Put(c, L"Ev_Total", c->NEvents);
+        if (GetU32(c, L"Join", &join) && join == 1) { Put(c, L"Join", 0); RunJoin(c); }
     }
 
     Put(c, L"Intr_Total", c->NIntr); Put(c, L"Frames_Total", c->NFrames);
