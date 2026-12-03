@@ -1473,7 +1473,7 @@ static VOID RunProbe(_In_ PDEV_CTX Ctx)
 
 static BOOLEAN IsKeepName(_In_reads_(chars) const WCHAR *n, _In_ ULONG chars)
 {
-    static const PCWSTR keep[] = { L"ProbeState", L"BootFw", L"Ioctl", L"Scan", L"ReadConsole" };
+    static const PCWSTR keep[] = { L"ProbeState", L"BootFw", L"Ioctl", L"Scan", L"Join", L"ReadConsole" };
     ULONG i;
     for (i = 0; i < RTL_NUMBER_OF(keep); i++) {
         UNICODE_STRING a, b;
