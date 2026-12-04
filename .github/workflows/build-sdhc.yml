@@ -17,7 +17,14 @@ on:
       - 'patches/**'
       - '.github/workflows/**'
 
+concurrency:
+  group: build-sdhc
+  cancel-in-progress: true
+
 env:
+  # background build servers (msbuild node reuse, mspdbsrv, VBCSCompiler) kept the runner busy for ~4 min after the last step
+  MSBUILDDISABLENODEREUSE: '1'
+  UseSharedCompilation: 'false'
   # raspberrypi/windows-drivers commit the patches were written against
   UPSTREAM_SHA: 88ee238c9debecce810d208cac1e5f36add3d2a1
   # Microsoft download links (Learn: "Supported WDK versions", Windows 11 25H2, 26100.6584)
@@ -30,6 +37,7 @@ env:
 jobs:
   build:
     runs-on: windows-2022
+    timeout-minutes: 20
     permissions:
       contents: write   # needed to publish the ci-latest release
     steps:
@@ -243,6 +251,12 @@ jobs:
           Write-Host "variants built: $built"
           if ($built -eq 0) { exit 1 }
           exit 0
+
+      - name: Stop leftover build processes
+        if: always()
+        run: |
+          Get-Process -Name mspdbsrv, MSBuild, VBCSCompiler, vctip, cl, link -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Write-Host "build servers stopped"
 
       - name: Report build errors as annotations
         if: steps.build.outcome == 'failure' || steps.build_probe.outcome == 'failure' || steps.build_wifi.outcome == 'failure'
