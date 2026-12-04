@@ -64,6 +64,36 @@ jobs:
           $tc = Test-Path "$vs\MSBuild\Microsoft\VC\v170\Platforms\ARM64\PlatformToolsets\WindowsKernelModeDriver10.0"
           Write-Host "::notice title=runner::VS=$ver at $vs | kits: $kits | WDK toolset present: $tc"
 
+      - name: Restore WDK from cache
+        id: wdkcache
+        uses: actions/cache/restore@v4
+        with:
+          path: wdk-cache
+          key: wdk-26100.6584-v1
+
+      - name: Unpack cached WDK
+        id: wdkrestore
+        if: steps.wdkcache.outputs.cache-hit == 'true'
+        run: |
+          $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vsw -latest -products * -property installationPath
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits"
+          7z x -y -bso0 -bsp0 "-o$kits" wdk-cache\kits.zip
+          7z x -y -bso0 -bsp0 "-o$vs" wdk-cache\vs.zip
+          $km = "$kits\10\Include\$env:KIT_BUILD\km\ntddk.h"
+          $ts = "$vs\MSBuild\Microsoft\VC\v170\Platforms\ARM64\PlatformToolsets\WindowsKernelModeDriver10.0"
+          if ((Test-Path $km) -and (Test-Path $ts)) { "ok=true" >> $env:GITHUB_OUTPUT; Write-Host "WDK restored from cache" }
+          else { "ok=false" >> $env:GITHUB_OUTPUT; Write-Host "::warning::WDK cache incomplete, falling back to the installer" }
+
+      - name: Snapshot files before WDK install (cache miss only)
+        if: steps.wdkrestore.outputs.ok != 'true'
+        run: |
+          $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vsw -latest -products * -property installationPath
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits" -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } | Set-Content snap-kits.txt
+          foreach ($r in "$vs\MSBuild", "$vs\Common7\IDE\Extensions") { Get-ChildItem $r -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } } | Set-Content snap-vs.txt
+          Write-Host ("snapshot: kits=" + (Get-Content snap-kits.txt).Count + " vs=" + (Get-Content snap-vs.txt).Count)
+
       - name: Install Windows SDK 26100 (if missing)
         run: |
           $inc = "${env:ProgramFiles(x86)}\Windows Kits\10\Include\$env:KIT_BUILD\um\windows.h"
@@ -74,6 +104,7 @@ jobs:
           if ($p.ExitCode -notin 0,3010) { throw "SDK install failed" }
 
       - name: Install WDK 26100 (MSI installer)
+        if: steps.wdkrestore.outputs.ok != 'true'
         run: |
           Invoke-WebRequest $env:WDK_URL -OutFile wdksetup.exe
           $p = Start-Process -FilePath .\wdksetup.exe -Wait -PassThru -ArgumentList '/quiet','/norestart'
@@ -83,6 +114,7 @@ jobs:
           if (-not (Test-Path $km)) { throw "WDK km headers missing after install" }
 
       - name: Make sure the WDK Visual Studio extension (toolset) is installed
+        if: steps.wdkrestore.outputs.ok != 'true'
         run: |
           $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vsw -latest -products * -property installationPath
@@ -97,6 +129,30 @@ jobs:
           $p = Start-Process -FilePath $vsixInstaller -Wait -PassThru -ArgumentList '/quiet','/admin',"`"$($vsix.FullName)`""
           Write-Host "VSIXInstaller exit code: $($p.ExitCode)"
           if (-not (Test-Path $ts)) { throw "WDK toolset still missing after VSIX install" }
+
+      - name: Pack WDK for the cache (cache miss only)
+        if: steps.wdkrestore.outputs.ok != 'true'
+        run: |
+          New-Item -ItemType Directory wdk-cache -Force | Out-Null
+          $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vsw -latest -products * -property installationPath
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits"
+          $ws = $env:GITHUB_WORKSPACE
+          $b1 = New-Object 'System.Collections.Generic.HashSet[string]' (,[string[]](Get-Content snap-kits.txt))
+          Get-ChildItem $kits -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $b1.Contains($_.FullName) } | ForEach-Object { $_.FullName.Substring($kits.Length + 1) } | Set-Content kits-list.txt
+          Push-Location $kits; 7z a -tzip -mx=1 -bso0 -bsp0 "$ws\wdk-cache\kits.zip" "@$ws\kits-list.txt"; Pop-Location
+          $b2 = New-Object 'System.Collections.Generic.HashSet[string]' (,[string[]](Get-Content snap-vs.txt))
+          foreach ($r in "$vs\MSBuild", "$vs\Common7\IDE\Extensions") { Get-ChildItem $r -Recurse -File -Force -ErrorAction SilentlyContinue } | Where-Object { -not $b2.Contains($_.FullName) } | ForEach-Object { $_.FullName.Substring($vs.Length + 1) } | Set-Content vs-list.txt
+          Push-Location $vs; 7z a -tzip -mx=1 -bso0 -bsp0 "$ws\wdk-cache\vs.zip" "@$ws\vs-list.txt"; Pop-Location
+          Write-Host ("packed: kits files=" + (Get-Content kits-list.txt).Count + " vs files=" + (Get-Content vs-list.txt).Count)
+          Get-ChildItem wdk-cache | Format-Table Name,Length
+
+      - name: Save WDK cache
+        if: steps.wdkrestore.outputs.ok != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: wdk-cache
+          key: wdk-26100.6584-v1
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
@@ -133,7 +189,7 @@ jobs:
         continue-on-error: true
         run: |
           # the Pi runs Windows 11 22H2 (22621): find out which Cx versions its in-box WifiCx/NetAdapterCx accept
-          $variants = @(@('w10n21','1.0','1'), @('w10n22','1.0','2'), @('w10n23','1.0','3'))
+          $variants = @(,@('w10n23','1.0','3'))
           $built = 0
           foreach ($v in $variants) {
             $tag,$wv,$nm = $v

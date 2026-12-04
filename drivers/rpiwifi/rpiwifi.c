@@ -13,9 +13,27 @@ typedef struct _RPIWIFI_DEV {
 } RPIWIFI_DEV, *PRPIWIFI_DEV;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RPIWIFI_DEV, GetDevCtx)
 
+/* Breadcrumbs: HKLM\SOFTWARE\RpiWifi\<name> = status/value, so a failed start can be diagnosed without a kernel debugger. */
+static VOID Crumb(_In_ PCWSTR Name, _In_ ULONG Value)
+{
+    UNICODE_STRING key, vn;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h;
+    ULONG disp;
+    RtlInitUnicodeString(&key, L"\\Registry\\Machine\\SOFTWARE\\RpiWifi");
+    InitializeObjectAttributes(&oa, &key, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (NT_SUCCESS(ZwCreateKey(&h, KEY_SET_VALUE, &oa, 0, NULL, REG_OPTION_NON_VOLATILE, &disp))) {
+        RtlInitUnicodeString(&vn, Name);
+        (VOID)ZwSetValueKey(h, &vn, 0, REG_DWORD, &Value, sizeof(Value));
+        ZwClose(h);
+    }
+}
+
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD EvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE EvtPrepareHardware;
+EVT_WDF_DEVICE_D0_ENTRY EvtD0Entry;
+EVT_WDF_DEVICE_D0_EXIT EvtD0Exit;
 EVT_WIFI_DEVICE_SEND_COMMAND EvtWifiSendCommand;
 EVT_WIFI_DEVICE_CREATE_ADAPTER EvtWifiCreateAdapter;
 EVT_WIFI_DEVICE_CREATE_WIFIDIRECTDEVICE EvtWifiCreateWfdDevice;
@@ -68,6 +86,7 @@ static NTSTATUS SetCapabilities(_In_ WDFDEVICE Device)
     dev.NumRxStreams = 1;
     dev.NumTxStreams = 1;
     st = WifiDeviceSetDeviceCapabilities(Device, &dev);
+    Crumb(L"C_Caps_Device", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
 
     FillRates(&g_PhyInfo[0], WDI_PHY_TYPE_HRDSSS, r11b, RTL_NUMBER_OF(r11b));
@@ -79,6 +98,7 @@ static NTSTATUS SetCapabilities(_In_ WDFDEVICE Device)
     phy.NumPhyTypes = RTL_NUMBER_OF(g_PhyInfo);
     phy.PhyInfoList = g_PhyInfo;
     st = WifiDeviceSetPhyCapabilities(Device, &phy);
+    Crumb(L"C_Caps_Phy", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
 
     for (i = 0; i < RTL_NUMBER_OF(g_Chan24); i++) { g_Chan24[i].ChannelNumber = i + 1; g_Chan24[i].ChannelCenterFrequency = 2412 + 5 * i; }
@@ -97,6 +117,7 @@ static NTSTATUS SetCapabilities(_In_ WDFDEVICE Device)
     band.NumBands = RTL_NUMBER_OF(g_BandInfo);
     band.BandInfoList = g_BandInfo;
     st = WifiDeviceSetBandCapabilities(Device, &band);
+    Crumb(L"C_Caps_Band", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
 
     g_AuthCipher[0].AuthAlgoId = DOT11_AUTH_ALGO_80211_OPEN; g_AuthCipher[0].CipherAlgoId = DOT11_CIPHER_ALGO_NONE;
@@ -113,14 +134,20 @@ static NTSTATUS SetCapabilities(_In_ WDFDEVICE Device)
     sta.UnicastAlgorithmsList = g_AuthCipher;
     sta.NumSupportedMulticastDataAlgorithms = RTL_NUMBER_OF(g_AuthCipher);
     sta.MulticastDataAlgorithmsList = g_AuthCipher;
-    return WifiDeviceSetStationCapabilities(Device, &sta);
+    st = WifiDeviceSetStationCapabilities(Device, &sta);
+    Crumb(L"C_Caps_Station", (ULONG)st);
+    return st;
 }
 
 NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG cfg;
+    NTSTATUS st;
+    Crumb(L"A_DriverEntry", 1);
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
-    return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
+    st = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
+    Crumb(L"A_WdfDriverCreate", (ULONG)st);
+    return st;
 }
 
 NTSTATUS EvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
@@ -132,27 +159,53 @@ NTSTATUS EvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     WIFI_DEVICE_CONFIG wcfg;
     UNREFERENCED_PARAMETER(Driver);
 
+    Crumb(L"B_DeviceAdd", 1);
     st = NetDeviceInitConfig(DeviceInit);
+    Crumb(L"B_NetDeviceInitConfig", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
     st = WifiDeviceInitConfig(DeviceInit);
+    Crumb(L"B_WifiDeviceInitConfig", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
 
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
     pnp.EvtDevicePrepareHardware = EvtPrepareHardware;
+    pnp.EvtDeviceD0Entry = EvtD0Entry;
+    pnp.EvtDeviceD0Exit = EvtD0Exit;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_DEV);
     st = WdfDeviceCreate(&DeviceInit, &attr, &dev);
+    Crumb(L"B_WdfDeviceCreate", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
 
     WIFI_DEVICE_CONFIG_INIT(&wcfg, WDI_VERSION_LATEST, EvtWifiSendCommand, EvtWifiCreateAdapter, EvtWifiCreateWfdDevice);
-    return WifiDeviceInitialize(dev, &wcfg);
+    st = WifiDeviceInitialize(dev, &wcfg);
+    Crumb(L"B_WifiDeviceInitialize", (ULONG)st);
+    return st;
 }
 
 NTSTATUS EvtPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Resources, _In_ WDFCMRESLIST ResourcesTranslated)
 {
+    NTSTATUS st;
     UNREFERENCED_PARAMETER(Resources); UNREFERENCED_PARAMETER(ResourcesTranslated);
-    return SetCapabilities(Device);                                   /* device / PHY / band / station capabilities (placeholders) */
+    Crumb(L"C_PrepareHardware", 1);
+    st = SetCapabilities(Device);                                     /* device / PHY / band / station capabilities (placeholders) */
+    Crumb(L"C_SetCapabilities", (ULONG)st);
+    return st;
+}
+
+NTSTATUS EvtD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE PreviousState)
+{
+    UNREFERENCED_PARAMETER(Device);
+    Crumb(L"D_D0Entry", (ULONG)PreviousState);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS EvtD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE TargetState)
+{
+    UNREFERENCED_PARAMETER(Device);
+    Crumb(L"D_D0Exit", (ULONG)TargetState);
+    return STATUS_SUCCESS;
 }
 
 VOID EvtWifiSendCommand(_In_ WDFDEVICE Device, _In_ WIFIREQUEST Request)
@@ -180,12 +233,14 @@ NTSTATUS EvtWifiCreateAdapter(_In_ WDFDEVICE Device, _Inout_ NETADAPTER_INIT *Ad
     NTSTATUS st;
     UNREFERENCED_PARAMETER(Device);
 
+    Crumb(L"E_CreateAdapter_Type", (ULONG)WifiAdapterInitGetType(AdapterInit));
     if (WifiAdapterInitGetType(AdapterInit) != WIFI_ADAPTER_EXTENSIBLE_STATION) return STATUS_NOT_SUPPORTED;   /* station only for now */
 
     NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&dp, EvtAdapterCreateTxQueue, EvtAdapterCreateRxQueue);
     NetAdapterInitSetDatapathCallbacks(AdapterInit, &dp);
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
     st = NetAdapterCreate(AdapterInit, &attr, &adapter);
+    Crumb(L"E_NetAdapterCreate", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
 
     NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&llc, 72000000ULL, 72000000ULL);
@@ -201,8 +256,11 @@ NTSTATUS EvtWifiCreateAdapter(_In_ WDFDEVICE Device, _Inout_ NETADAPTER_INIT *Ad
     NetAdapterSetLinkState(adapter, &link);
 
     st = WifiAdapterInitialize(adapter);
+    Crumb(L"E_WifiAdapterInitialize", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
-    return NetAdapterStart(adapter);
+    st = NetAdapterStart(adapter);
+    Crumb(L"E_NetAdapterStart", (ULONG)st);
+    return st;
 }
 
 NTSTATUS EvtAdapterCreateTxQueue(_In_ NETADAPTER Adapter, _Inout_ NETTXQUEUE_INIT *TxQueueInit)
@@ -213,7 +271,7 @@ NTSTATUS EvtAdapterCreateTxQueue(_In_ NETADAPTER Adapter, _Inout_ NETTXQUEUE_INI
     UNREFERENCED_PARAMETER(Adapter);
     NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtQueueAdvance, EvtQueueSetNotificationEnabled, EvtQueueCancel);
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
-    return NetTxQueueCreate(TxQueueInit, &attr, &qcfg, &q);
+    { NTSTATUS qs = NetTxQueueCreate(TxQueueInit, &attr, &qcfg, &q); Crumb(L"F_TxQueueCreate", (ULONG)qs); return qs; }
 }
 
 NTSTATUS EvtAdapterCreateRxQueue(_In_ NETADAPTER Adapter, _Inout_ NETRXQUEUE_INIT *RxQueueInit)
@@ -224,7 +282,7 @@ NTSTATUS EvtAdapterCreateRxQueue(_In_ NETADAPTER Adapter, _Inout_ NETRXQUEUE_INI
     UNREFERENCED_PARAMETER(Adapter);
     NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtQueueAdvance, EvtQueueSetNotificationEnabled, EvtQueueCancel);
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
-    return NetRxQueueCreate(RxQueueInit, &attr, &qcfg, &q);
+    { NTSTATUS qs = NetRxQueueCreate(RxQueueInit, &attr, &qcfg, &q); Crumb(L"F_RxQueueCreate", (ULONG)qs); return qs; }
 }
 
 VOID EvtQueueAdvance(_In_ NETPACKETQUEUE Queue) { UNREFERENCED_PARAMETER(Queue); }
