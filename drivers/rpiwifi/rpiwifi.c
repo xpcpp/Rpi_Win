@@ -29,6 +29,12 @@ static VOID Crumb(_In_ PCWSTR Name, _In_ ULONG Value)
     }
 }
 
+#if defined(VAR_CTX)                                                      /* variant: adapter context type + cleanup callback, as in Microsoft's WiFiCx sample */
+typedef struct _RPIWIFI_ADAPTER { ULONG Reserved; } RPIWIFI_ADAPTER, *PRPIWIFI_ADAPTER;
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RPIWIFI_ADAPTER, GetAdapterCtx)
+static VOID EvtAdapterCleanup(_In_ WDFOBJECT Object) { UNREFERENCED_PARAMETER(Object); }
+#endif
+
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD EvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE EvtPrepareHardware;
@@ -231,7 +237,6 @@ NTSTATUS EvtWifiCreateAdapter(_In_ WDFDEVICE Device, _Inout_ NETADAPTER_INIT *Ad
     WDF_OBJECT_ATTRIBUTES attr;
     NETADAPTER adapter;
     NTSTATUS st;
-    UNREFERENCED_PARAMETER(Device);
 
     Crumb(L"E_CreateAdapter_Type", (ULONG)WifiAdapterInitGetType(AdapterInit));
     if (WifiAdapterInitGetType(AdapterInit) != WIFI_ADAPTER_EXTENSIBLE_STATION) return STATUS_NOT_SUPPORTED;   /* station only for now */
@@ -239,6 +244,13 @@ NTSTATUS EvtWifiCreateAdapter(_In_ WDFDEVICE Device, _Inout_ NETADAPTER_INIT *Ad
     NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&dp, EvtAdapterCreateTxQueue, EvtAdapterCreateRxQueue);
     NetAdapterInitSetDatapathCallbacks(AdapterInit, &dp);
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
+#if defined(VAR_CTX)
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_ADAPTER);
+    attr.EvtCleanupCallback = EvtAdapterCleanup;
+#endif
+#if defined(VAR_PARENT)
+    attr.ParentObject = Device;
+#endif
     st = NetAdapterCreate(AdapterInit, &attr, &adapter);
     Crumb(L"E_NetAdapterCreate", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
