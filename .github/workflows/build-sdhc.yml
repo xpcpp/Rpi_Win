@@ -133,19 +133,33 @@ jobs:
       - name: Pack WDK for the cache (cache miss only)
         if: steps.wdkrestore.outputs.ok != 'true'
         run: |
-          New-Item -ItemType Directory wdk-cache -Force | Out-Null
-          $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vsw -latest -products * -property installationPath
-          $kits = "${env:ProgramFiles(x86)}\Windows Kits"
-          $ws = $env:GITHUB_WORKSPACE
-          $b1 = New-Object 'System.Collections.Generic.HashSet[string]' (,[string[]](Get-Content snap-kits.txt))
-          Get-ChildItem $kits -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $b1.Contains($_.FullName) } | ForEach-Object { $_.FullName.Substring($kits.Length + 1) } | Set-Content kits-list.txt
-          Push-Location $kits; 7z a -tzip -mx=1 -bso0 -bsp0 "$ws\wdk-cache\kits.zip" "@$ws\kits-list.txt"; Pop-Location
-          $b2 = New-Object 'System.Collections.Generic.HashSet[string]' (,[string[]](Get-Content snap-vs.txt))
-          @("$vs\MSBuild", "$vs\Common7\IDE\Extensions") | ForEach-Object { Get-ChildItem $_ -Recurse -File -Force -ErrorAction SilentlyContinue } | Where-Object { -not $b2.Contains($_.FullName) } | ForEach-Object { $_.FullName.Substring($vs.Length + 1) } | Set-Content vs-list.txt
-          Push-Location $vs; 7z a -tzip -mx=1 -bso0 -bsp0 "$ws\wdk-cache\vs.zip" "@$ws\vs-list.txt"; Pop-Location
-          Write-Host ("packed: kits files=" + (Get-Content kits-list.txt).Count + " vs files=" + (Get-Content vs-list.txt).Count)
-          Get-ChildItem wdk-cache | Format-Table Name,Length
+          try {
+            $ErrorActionPreference = 'Stop'
+            New-Item -ItemType Directory wdk-cache -Force | Out-Null
+            $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $vs = & $vsw -latest -products * -property installationPath
+            $kits = "${env:ProgramFiles(x86)}\Windows Kits"
+            $ws = $env:GITHUB_WORKSPACE
+            $sz = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+            if (-not $sz) { $sz = "C:\Program Files\7-Zip\7z.exe" }
+            Write-Host "7z = $sz"
+
+            $b1 = [System.Collections.Generic.HashSet[string]]::new()
+            foreach ($l in [IO.File]::ReadLines("$ws\snap-kits.txt")) { [void]$b1.Add($l) }
+            $new1 = foreach ($f in Get-ChildItem $kits -Recurse -File -Force -ErrorAction SilentlyContinue) { if (-not $b1.Contains($f.FullName)) { $f.FullName.Substring($kits.Length + 1) } }
+            Set-Content "$ws\kits-list.txt" $new1
+            Push-Location $kits; & $sz a -tzip -mx=1 -bso0 -bsp0 "$ws\wdk-cache\kits.zip" "@$ws\kits-list.txt"; if ($LASTEXITCODE -ne 0) { throw "7z kits failed $LASTEXITCODE" }; Pop-Location
+
+            $b2 = [System.Collections.Generic.HashSet[string]]::new()
+            foreach ($l in [IO.File]::ReadLines("$ws\snap-vs.txt")) { [void]$b2.Add($l) }
+            $new2 = foreach ($r in "$vs\MSBuild", "$vs\Common7\IDE\Extensions") { foreach ($f in Get-ChildItem $r -Recurse -File -Force -ErrorAction SilentlyContinue) { if (-not $b2.Contains($f.FullName)) { $f.FullName.Substring($vs.Length + 1) } } }
+            if ($new2) { Set-Content "$ws\vs-list.txt" $new2; Push-Location $vs; & $sz a -tzip -mx=1 -bso0 -bsp0 "$ws\wdk-cache\vs.zip" "@$ws\vs-list.txt"; if ($LASTEXITCODE -ne 0) { throw "7z vs failed $LASTEXITCODE" }; Pop-Location }
+            else { Push-Location $ws; "" | Set-Content empty.txt; & $sz a -tzip -bso0 -bsp0 "$ws\wdk-cache\vs.zip" empty.txt; Pop-Location }
+            Write-Host ("::notice title=wdk-pack::kits files=" + @($new1).Count + " vs files=" + @($new2).Count + " kits.zip=" + [int]((Get-Item "$ws\wdk-cache\kits.zip").Length / 1MB) + "MB")
+          } catch {
+            Write-Host "::error title=wdk-pack-failed::$($_.Exception.Message) at $($_.InvocationInfo.PositionMessage)"
+            exit 1
+          }
 
       - name: Save WDK cache
         if: steps.wdkrestore.outputs.ok != 'true'
