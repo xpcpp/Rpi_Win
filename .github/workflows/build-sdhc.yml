@@ -64,8 +64,23 @@ jobs:
           $tc = Test-Path "$vs\MSBuild\Microsoft\VC\v170\Platforms\ARM64\PlatformToolsets\WindowsKernelModeDriver10.0"
           Write-Host "::notice title=runner::VS=$ver at $vs | kits: $kits | WDK toolset present: $tc"
 
+      - name: Detect preinstalled WDK
+        id: detect
+        run: |
+          $k = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vsw -latest -products * -property installationPath
+          $ok = (Test-Path "$k\Include\$env:KIT_BUILD\km\ntddk.h") -and
+                (Test-Path "$k\Include\$env:KIT_BUILD\km\wificx\1.0\wificx.h") -and
+                (Test-Path "$k\Include\$env:KIT_BUILD\km\netadaptercx\2.3") -and
+                (Test-Path "$k\Lib\$env:KIT_BUILD\km\arm64\wificx\1.0\wificxstub.lib") -and
+                (Test-Path "$vs\MSBuild\Microsoft\VC\v170\Platforms\ARM64\PlatformToolsets\WindowsKernelModeDriver10.0")
+          if ($ok) { "present=true" >> $env:GITHUB_OUTPUT; Write-Host "::notice title=wdk::WDK $env:KIT_BUILD already on the runner, skipping install" }
+          else { "present=false" >> $env:GITHUB_OUTPUT; Write-Host "::notice title=wdk::WDK not (fully) present, will restore from cache or install" }
+
       - name: Restore WDK from cache
         id: wdkcache
+        if: steps.detect.outputs.present != 'true'
         uses: actions/cache/restore@v4
         with:
           path: wdk-cache
@@ -73,7 +88,7 @@ jobs:
 
       - name: Unpack cached WDK
         id: wdkrestore
-        if: steps.wdkcache.outputs.cache-hit == 'true'
+        if: steps.detect.outputs.present != 'true' && steps.wdkcache.outputs.cache-hit == 'true'
         run: |
           $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vsw -latest -products * -property installationPath
@@ -86,7 +101,7 @@ jobs:
           else { "ok=false" >> $env:GITHUB_OUTPUT; Write-Host "::warning::WDK cache incomplete, falling back to the installer" }
 
       - name: Snapshot files before WDK install (cache miss only)
-        if: steps.wdkrestore.outputs.ok != 'true'
+        if: steps.detect.outputs.present != 'true' && steps.wdkrestore.outputs.ok != 'true'
         run: |
           $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vsw -latest -products * -property installationPath
@@ -104,7 +119,7 @@ jobs:
           if ($p.ExitCode -notin 0,3010) { throw "SDK install failed" }
 
       - name: Install WDK 26100 (MSI installer)
-        if: steps.wdkrestore.outputs.ok != 'true'
+        if: steps.detect.outputs.present != 'true' && steps.wdkrestore.outputs.ok != 'true'
         run: |
           Invoke-WebRequest $env:WDK_URL -OutFile wdksetup.exe
           $p = Start-Process -FilePath .\wdksetup.exe -Wait -PassThru -ArgumentList '/quiet','/norestart'
@@ -114,7 +129,7 @@ jobs:
           if (-not (Test-Path $km)) { throw "WDK km headers missing after install" }
 
       - name: Make sure the WDK Visual Studio extension (toolset) is installed
-        if: steps.wdkrestore.outputs.ok != 'true'
+        if: steps.detect.outputs.present != 'true' && steps.wdkrestore.outputs.ok != 'true'
         run: |
           $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vsw -latest -products * -property installationPath
@@ -131,7 +146,7 @@ jobs:
           if (-not (Test-Path $ts)) { throw "WDK toolset still missing after VSIX install" }
 
       - name: Pack WDK for the cache (cache miss only)
-        if: steps.wdkrestore.outputs.ok != 'true'
+        if: steps.detect.outputs.present != 'true' && steps.wdkrestore.outputs.ok != 'true'
         run: |
           try {
             $ErrorActionPreference = 'Stop'
@@ -162,7 +177,7 @@ jobs:
           }
 
       - name: Save WDK cache
-        if: steps.wdkrestore.outputs.ok != 'true'
+        if: steps.detect.outputs.present != 'true' && steps.wdkrestore.outputs.ok != 'true'
         uses: actions/cache/save@v4
         with:
           path: wdk-cache

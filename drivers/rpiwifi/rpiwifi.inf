@@ -1,15 +1,16 @@
 ;
-; rpiwifi.inf - M5b skeleton: WiFiCx client driver for the Pi 4/400 onboard WiFi (software device ROOT\RPIWIFI for now)
+; rpiwifi.inf - WiFiCx client driver for the Pi 4/400 onboard WiFi (software device ROOT\RPIWIFI for now)
+; Structure follows Microsoft's wificxsampleclientkm.inf (NetAdapterCx needs the NDI/NetworkInterface keys).
 ;
 
 [Version]
-Signature="$WINDOWS NT$"
-Class=Net
-ClassGuid={4d36e972-e325-11ce-bfc1-08002be10318}
-Provider=%ManufacturerName%
-CatalogFile=rpiwifi.cat
-DriverVer=01/01/2026,1.0.0.0
-PnpLockdown=1
+Signature   = "$WINDOWS NT$"
+Class       = NET
+ClassGuid   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %ManufacturerName%
+CatalogFile = rpiwifi.cat
+DriverVer   = 01/01/2026,1.0.0.0
+PnpLockdown = 1
 
 [DestinationDirs]
 DefaultDestDir = 13
@@ -21,38 +22,53 @@ DefaultDestDir = 13
 rpiwifi.sys = 1,,
 
 [Manufacturer]
-%ManufacturerName%=Standard,NTarm64
+%ManufacturerName% = Standard,NTarm64.10.0...16299
 
-[Standard.NTarm64]
-%DeviceDesc%=RpiWifi_Device, ROOT\RPIWIFI
+[Standard.NTarm64.10.0...16299]
+%rpiwifi.DeviceDesc% = rpiwifi_Device.ndi, ROOT\RPIWIFI
 
-[RpiWifi_Device.NT]
-Characteristics = 0x1
-*IfType = 71
-*MediaType = 16
-*PhysicalMediaType = 9
-CopyFiles = Drivers_Dir
+[rpiwifi_Device.ndi.NT]
+CopyFiles          = File_Copy
+Characteristics    = 0x84      ; NCF_HAS_UI, NCF_PHYSICAL
+BusType            = 0         ; Internal
+AddReg             = rpiwifi.reg
+*IfType            = 71        ; IF_TYPE_IEEE80211
+*MediaType         = 16        ; NdisMediumNative802_11
+*PhysicalMediaType = 9         ; NdisPhysicalMediumNative802_11
 
-[Drivers_Dir]
+[File_Copy]
 rpiwifi.sys
 
-[RpiWifi_Device.NT.Services]
-AddService = rpiwifi, 0x00000002, RpiWifi_Service_Inst
+[rpiwifi_Device.ndi.NT.Services]
+AddService = rpiwifi, %SPSVCINST_ASSOCSERVICE%, rpiwifi_Service_Inst
 
-[RpiWifi_Service_Inst]
-DisplayName    = %DeviceDesc%
-ServiceType    = 1
-StartType      = 3
-ErrorControl   = 1
+[rpiwifi_Service_Inst]
+DisplayName    = %rpiwifi.SVCDESC%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
 ServiceBinary  = %13%\rpiwifi.sys
 
-[RpiWifi_Device.NT.Wdf]
-KmdfService = rpiwifi, RpiWifi_wdfsect
+[rpiwifi_Device.ndi.NT.Wdf]
+KmdfService = rpiwifi, rpiwifi_wdfsect
 
-[RpiWifi_wdfsect]
+[rpiwifi_wdfsect]
 KmdfLibraryVersion = 1.31
 
+[rpiwifi.reg]
+HKR, Ndi,             Service,    0, "rpiwifi"
+HKR, Ndi\Interfaces,  UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces,  LowerRange, 0, "wlan,ethernet"
+HKR, NetworkInterface, *IfConnectorPresent, 0x00010001, 1
+HKR, NetworkInterface, *ConnectionType, 0x00010001, 1
+HKR, NetworkInterface, *DirectionType, 0x00010001, 0
+HKR, NetworkInterface, *AccessType, 0x00010001, 2
+HKR, NetworkInterface, *HardwareLoopback, 0x00010001, 0
+HKR, , NumberOfNetworkInterfaces, 0x00010001, 5
+
 [Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
 ManufacturerName = "Rpi_Win"
 DiskName = "rpiwifi installation disk"
-DeviceDesc = "Raspberry Pi 4/400 Wi-Fi (WiFiCx skeleton)"
+rpiwifi.DeviceDesc = "Raspberry Pi 4/400 Wi-Fi (WiFiCx skeleton)"
+rpiwifi.SVCDESC = "rpiwifi service"
