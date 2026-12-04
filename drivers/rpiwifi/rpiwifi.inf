@@ -53,7 +53,7 @@ ServiceBinary  = %13%\rpiwifi.sys
 KmdfService = rpiwifi, rpiwifi_wdfsect
 
 [rpiwifi_wdfsect]
-KmdfLibraryVersion = 1.31
+KmdfLibraryVersion = 1.33
 
 [rpiwifi.reg]
 HKR, Ndi,             Service,    0, "rpiwifi"

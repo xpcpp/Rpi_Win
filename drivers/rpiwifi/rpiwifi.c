@@ -48,6 +48,15 @@ EVT_NET_ADAPTER_CREATE_RXQUEUE EvtAdapterCreateRxQueue;
 EVT_PACKET_QUEUE_ADVANCE EvtQueueAdvance;
 EVT_PACKET_QUEUE_SET_NOTIFICATION_ENABLED EvtQueueSetNotificationEnabled;
 EVT_PACKET_QUEUE_CANCEL EvtQueueCancel;
+#if defined(VAR_QSTART)
+EVT_PACKET_QUEUE_START EvtQueueStart;
+EVT_PACKET_QUEUE_STOP EvtQueueStop;
+#endif
+#if defined(VAR_QCTX)
+typedef struct _RPIWIFI_QUEUE { ULONG Reserved; } RPIWIFI_QUEUE, *PRPIWIFI_QUEUE;
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RPIWIFI_QUEUE, GetQueueCtx)
+static VOID EvtQueueDestroy(_In_ WDFOBJECT Object) { UNREFERENCED_PARAMETER(Object); }
+#endif
 
 /* ---- static capability tables (placeholders for the CYW43455: 1x1 2.4/5 GHz a/b/g/n; real values come from the firmware later) ---- */
 static WIFI_PHY_INFO g_PhyInfo[4];
@@ -251,6 +260,12 @@ NTSTATUS EvtWifiCreateAdapter(_In_ WDFDEVICE Device, _Inout_ NETADAPTER_INIT *Ad
 #if defined(VAR_PARENT)
     attr.ParentObject = Device;
 #endif
+#if defined(VAR_DEMUX_PEER)
+    { WIFI_ADAPTER_TX_DEMUX dm; WIFI_ADAPTER_TX_PEER_ADDRESS_DEMUX_INIT(&dm, 1); WifiAdapterInitAddTxDemux(AdapterInit, &dm); }
+#endif
+#if defined(VAR_DEMUX_WMM)
+    { WIFI_ADAPTER_TX_DEMUX dm; WIFI_ADAPTER_TX_WMMINFO_DEMUX_INIT(&dm); WifiAdapterInitAddTxDemux(AdapterInit, &dm); }
+#endif
     st = NetAdapterCreate(AdapterInit, &attr, &adapter);
     Crumb(L"E_NetAdapterCreate", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
@@ -282,7 +297,15 @@ NTSTATUS EvtAdapterCreateTxQueue(_In_ NETADAPTER Adapter, _Inout_ NETTXQUEUE_INI
     NETPACKETQUEUE q;
     UNREFERENCED_PARAMETER(Adapter);
     NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtQueueAdvance, EvtQueueSetNotificationEnabled, EvtQueueCancel);
+#if defined(VAR_QSTART)
+    qcfg.EvtStart = EvtQueueStart;
+    qcfg.EvtStop = EvtQueueStop;
+#endif
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
+#if defined(VAR_QCTX)
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_QUEUE);
+    attr.EvtDestroyCallback = EvtQueueDestroy;
+#endif
     { NTSTATUS qs = NetTxQueueCreate(TxQueueInit, &attr, &qcfg, &q); Crumb(L"F_TxQueueCreate", (ULONG)qs); return qs; }
 }
 
@@ -293,10 +316,22 @@ NTSTATUS EvtAdapterCreateRxQueue(_In_ NETADAPTER Adapter, _Inout_ NETRXQUEUE_INI
     NETPACKETQUEUE q;
     UNREFERENCED_PARAMETER(Adapter);
     NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtQueueAdvance, EvtQueueSetNotificationEnabled, EvtQueueCancel);
+#if defined(VAR_QSTART)
+    qcfg.EvtStart = EvtQueueStart;
+    qcfg.EvtStop = EvtQueueStop;
+#endif
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
+#if defined(VAR_QCTX)
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_QUEUE);
+    attr.EvtDestroyCallback = EvtQueueDestroy;
+#endif
     { NTSTATUS qs = NetRxQueueCreate(RxQueueInit, &attr, &qcfg, &q); Crumb(L"F_RxQueueCreate", (ULONG)qs); return qs; }
 }
 
 VOID EvtQueueAdvance(_In_ NETPACKETQUEUE Queue) { UNREFERENCED_PARAMETER(Queue); }
 VOID EvtQueueSetNotificationEnabled(_In_ NETPACKETQUEUE Queue, _In_ BOOLEAN NotificationEnabled) { UNREFERENCED_PARAMETER(Queue); UNREFERENCED_PARAMETER(NotificationEnabled); }
 VOID EvtQueueCancel(_In_ NETPACKETQUEUE Queue) { UNREFERENCED_PARAMETER(Queue); }
+#if defined(VAR_QSTART)
+NTSTATUS EvtQueueStart(_In_ NETPACKETQUEUE Queue) { UNREFERENCED_PARAMETER(Queue); return STATUS_SUCCESS; }
+VOID EvtQueueStop(_In_ NETPACKETQUEUE Queue) { UNREFERENCED_PARAMETER(Queue); }
+#endif

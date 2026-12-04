@@ -226,7 +226,7 @@ jobs:
         continue-on-error: true
         run: |
           # the Pi runs Windows 11 22H2 (22621): find out which Cx versions its in-box WifiCx/NetAdapterCx accept
-          $variants = @(@('v1','1.0','3','33',''), @('v2','1.0','3','31','VAR_CTX'), @('v3','1.0','3','33','VAR_CTX'), @('v4','1.0','3','31','VAR_PARENT'))
+          $variants = @(@('b0','1.0','3','33','VAR_CTX'), @('q1','1.0','3','33','VAR_CTX;VAR_QCTX'), @('q2','1.0','3','33','VAR_CTX;VAR_QSTART'), @('q3','1.0','3','33','VAR_CTX;VAR_DEMUX_PEER'), @('q4','1.0','3','33','VAR_CTX;VAR_DEMUX_WMM'), @('q5','1.0','3','33','VAR_CTX;VAR_QCTX;VAR_QSTART;VAR_DEMUX_PEER'))
           $built = 0
           foreach ($v in $variants) {
             $tag,$wv,$nm,$km,$defs = $v
@@ -238,7 +238,7 @@ jobs:
               -replace '<NETADAPTER_VERSION_MINOR>[^<]*</NETADAPTER_VERSION_MINOR>', "<NETADAPTER_VERSION_MINOR>$nm</NETADAPTER_VERSION_MINOR>" `
               -replace '<KMDF_VERSION_MINOR>[^<]*</KMDF_VERSION_MINOR>', "<KMDF_VERSION_MINOR>$km</KMDF_VERSION_MINOR>" `
               -creplace 'rpiwifi', "rpiwifi$tag" | Set-Content "$d\rpiwifi$tag.vcxproj" -Encoding UTF8
-            (Get-Content drivers\rpiwifi\rpiwifi.inf -Raw) -creplace 'rpiwifi', "rpiwifi$tag" -replace 'KmdfLibraryVersion = 1.31', "KmdfLibraryVersion = 1.$km" | Set-Content "$d\rpiwifi$tag.inf" -Encoding ASCII
+            (Get-Content drivers\rpiwifi\rpiwifi.inf -Raw) -creplace 'rpiwifi', "rpiwifi$tag" -replace 'KmdfLibraryVersion = 1.33', "KmdfLibraryVersion = 1.$km" | Set-Content "$d\rpiwifi$tag.inf" -Encoding ASCII
             msbuild "$d\rpiwifi$tag.vcxproj" `
               /p:Configuration=$env:CONFIG /p:Platform=$env:PLATFORM `
               /p:WindowsTargetPlatformVersion=$env:KIT_BUILD `
