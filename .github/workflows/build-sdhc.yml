@@ -91,7 +91,7 @@ jobs:
           $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vsw -latest -products * -property installationPath
           Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits" -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } | Set-Content snap-kits.txt
-          foreach ($r in "$vs\MSBuild", "$vs\Common7\IDE\Extensions") { Get-ChildItem $r -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } } | Set-Content snap-vs.txt
+          @("$vs\MSBuild", "$vs\Common7\IDE\Extensions") | ForEach-Object { Get-ChildItem $_ -Recurse -File -Force -ErrorAction SilentlyContinue } | ForEach-Object { $_.FullName } | Set-Content snap-vs.txt
           Write-Host ("snapshot: kits=" + (Get-Content snap-kits.txt).Count + " vs=" + (Get-Content snap-vs.txt).Count)
 
       - name: Install Windows SDK 26100 (if missing)
@@ -142,7 +142,7 @@ jobs:
           Get-ChildItem $kits -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $b1.Contains($_.FullName) } | ForEach-Object { $_.FullName.Substring($kits.Length + 1) } | Set-Content kits-list.txt
           Push-Location $kits; 7z a -tzip -mx=1 -bso0 -bsp0 "$ws\wdk-cache\kits.zip" "@$ws\kits-list.txt"; Pop-Location
           $b2 = New-Object 'System.Collections.Generic.HashSet[string]' (,[string[]](Get-Content snap-vs.txt))
-          foreach ($r in "$vs\MSBuild", "$vs\Common7\IDE\Extensions") { Get-ChildItem $r -Recurse -File -Force -ErrorAction SilentlyContinue } | Where-Object { -not $b2.Contains($_.FullName) } | ForEach-Object { $_.FullName.Substring($vs.Length + 1) } | Set-Content vs-list.txt
+          @("$vs\MSBuild", "$vs\Common7\IDE\Extensions") | ForEach-Object { Get-ChildItem $_ -Recurse -File -Force -ErrorAction SilentlyContinue } | Where-Object { -not $b2.Contains($_.FullName) } | ForEach-Object { $_.FullName.Substring($vs.Length + 1) } | Set-Content vs-list.txt
           Push-Location $vs; 7z a -tzip -mx=1 -bso0 -bsp0 "$ws\wdk-cache\vs.zip" "@$ws\vs-list.txt"; Pop-Location
           Write-Host ("packed: kits files=" + (Get-Content kits-list.txt).Count + " vs files=" + (Get-Content vs-list.txt).Count)
           Get-ChildItem wdk-cache | Format-Table Name,Length
