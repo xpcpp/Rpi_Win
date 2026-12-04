@@ -238,7 +238,7 @@ jobs:
               -replace '<NETADAPTER_VERSION_MINOR>[^<]*</NETADAPTER_VERSION_MINOR>', "<NETADAPTER_VERSION_MINOR>$nm</NETADAPTER_VERSION_MINOR>" `
               -replace '<KMDF_VERSION_MINOR>[^<]*</KMDF_VERSION_MINOR>', "<KMDF_VERSION_MINOR>$km</KMDF_VERSION_MINOR>" `
               -creplace 'rpiwifi', "rpiwifi$tag" | Set-Content "$d\rpiwifi$tag.vcxproj" -Encoding UTF8
-            (Get-Content drivers\rpiwifi\rpiwifi.inf -Raw) -creplace 'rpiwifi', "rpiwifi$tag" -replace 'KmdfLibraryVersion = 1.33', "KmdfLibraryVersion = 1.$km" | Set-Content "$d\rpiwifi$tag.inf" -Encoding ASCII
+            (Get-Content drivers\rpiwifi\rpiwifi.inf -Raw) -creplace 'ROOT\\RPIWIFI', "ROOT\RPIWIFI$($tag.ToUpper())" -creplace 'rpiwifi', "rpiwifi$tag" -replace 'KmdfLibraryVersion = 1.33', "KmdfLibraryVersion = 1.$km" | Set-Content "$d\rpiwifi$tag.inf" -Encoding ASCII
             msbuild "$d\rpiwifi$tag.vcxproj" `
               /p:Configuration=$env:CONFIG /p:Platform=$env:PLATFORM `
               /p:WindowsTargetPlatformVersion=$env:KIT_BUILD `

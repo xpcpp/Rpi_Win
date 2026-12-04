@@ -13,14 +13,29 @@ typedef struct _RPIWIFI_DEV {
 } RPIWIFI_DEV, *PRPIWIFI_DEV;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RPIWIFI_DEV, GetDevCtx)
 
-/* Breadcrumbs: HKLM\SOFTWARE\RpiWifi\<name> = status/value, so a failed start can be diagnosed without a kernel debugger. */
+/* Breadcrumbs: <service key>\Crumbs\<name> = status/value, so a failed start can be diagnosed without a kernel debugger
+ * (the key is derived from the RegistryPath DriverEntry received, so several driver variants never mix their results). */
+static WCHAR g_CrumbKey[300];
+static USHORT g_CrumbKeyBytes;
+
+static VOID CrumbInit(_In_ PUNICODE_STRING RegistryPath)
+{
+    static const WCHAR suffix[] = L"\\Crumbs";
+    USHORT n = RegistryPath->Length / sizeof(WCHAR);
+    if (n > 250) n = 250;
+    RtlCopyMemory(g_CrumbKey, RegistryPath->Buffer, n * sizeof(WCHAR));
+    RtlCopyMemory(&g_CrumbKey[n], suffix, sizeof(suffix));          /* includes the terminating NUL */
+    g_CrumbKeyBytes = (USHORT)((n + (sizeof(suffix) / sizeof(WCHAR)) - 1) * sizeof(WCHAR));
+}
+
 static VOID Crumb(_In_ PCWSTR Name, _In_ ULONG Value)
 {
     UNICODE_STRING key, vn;
     OBJECT_ATTRIBUTES oa;
     HANDLE h;
     ULONG disp;
-    RtlInitUnicodeString(&key, L"\\Registry\\Machine\\SOFTWARE\\RpiWifi");
+    if (g_CrumbKeyBytes == 0) return;
+    key.Buffer = g_CrumbKey; key.Length = g_CrumbKeyBytes; key.MaximumLength = (USHORT)sizeof(g_CrumbKey);
     InitializeObjectAttributes(&oa, &key, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
     if (NT_SUCCESS(ZwCreateKey(&h, KEY_SET_VALUE, &oa, 0, NULL, REG_OPTION_NON_VOLATILE, &disp))) {
         RtlInitUnicodeString(&vn, Name);
@@ -28,12 +43,6 @@ static VOID Crumb(_In_ PCWSTR Name, _In_ ULONG Value)
         ZwClose(h);
     }
 }
-
-#if defined(VAR_CTX)                                                      /* variant: adapter context type + cleanup callback, as in Microsoft's WiFiCx sample */
-typedef struct _RPIWIFI_ADAPTER { ULONG Reserved; } RPIWIFI_ADAPTER, *PRPIWIFI_ADAPTER;
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RPIWIFI_ADAPTER, GetAdapterCtx)
-static VOID EvtAdapterCleanup(_In_ WDFOBJECT Object) { UNREFERENCED_PARAMETER(Object); }
-#endif
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD EvtDeviceAdd;
@@ -158,6 +167,7 @@ NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING Regi
 {
     WDF_DRIVER_CONFIG cfg;
     NTSTATUS st;
+    CrumbInit(RegistryPath);
     Crumb(L"A_DriverEntry", 1);
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
     st = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
