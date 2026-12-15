@@ -242,7 +242,7 @@ jobs:
             msbuild "$d\rpiwifi$tag.vcxproj" `
               /p:Configuration=$env:CONFIG /p:Platform=$env:PLATFORM `
               /p:WindowsTargetPlatformVersion=$env:KIT_BUILD `
-              "/p:RPIWIFI_DEFS=$defs" `
+              "/p:RPIWIFI_DEFS=$($defs -replace ';','%3B')" `
               /p:SignMode=Off /p:EnableInf2cat=false /p:TreatWarningAsError=false /p:RunCodeAnalysis=false `
               /p:ApiValidator_Enable=false /p:EnableInfVerif=false /p:InfVerif_Enable=false `
               /v:m "/flp1:logfile=errors-wifi.log;errorsonly;verbosity=quiet;append" "/flp2:logfile=full-wifi.log;verbosity=normal;append"
