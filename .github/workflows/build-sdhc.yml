@@ -259,7 +259,7 @@ jobs:
           Write-Host "build servers stopped"
 
       - name: Report build errors as annotations
-        if: steps.build.outcome == 'failure' || steps.build_probe.outcome == 'failure' || steps.build_wifi.outcome == 'failure'
+        if: always()
         run: |
           function Emit($title, $text) {
             $t = $text -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'
@@ -269,6 +269,7 @@ jobs:
             $name,$el,$fl = $pair
             if (Test-Path $el) {
               $e = Get-Content $el -Raw
+              if ($name -eq 'wifi' -and $e) { $e = ((($e -split "`n") | Where-Object { $_ -match 'error (C|LNK|RC)\d+' } | ForEach-Object { ($_ -replace '^.*\\build_wifi\\','') -replace '\[.*\]\s*$','' } | Select-Object -Unique) -join "`n") }
               if ($e) { if ($e.Length -gt 3800) { $e = $e.Substring(0,3800) }; Emit "msbuild-errors-$name" $e }
             }
             if ((Test-Path $el) -and (Get-Content $el -Raw) -and (Test-Path $fl)) {
