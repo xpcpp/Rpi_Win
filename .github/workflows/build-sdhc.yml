@@ -226,7 +226,7 @@ jobs:
         continue-on-error: true
         run: |
           # the Pi runs Windows 11 22H2 (22621): find out which Cx versions its in-box WifiCx/NetAdapterCx accept
-          $variants = @(@('b0','1.0','3','33','VAR_CTX'), @('q1','1.0','3','33','VAR_CTX;VAR_QCTX'), @('q2','1.0','3','33','VAR_CTX;VAR_QSTART'), @('q3','1.0','3','33','VAR_CTX;VAR_DEMUX_PEER'), @('q4','1.0','3','33','VAR_CTX;VAR_DEMUX_WMM'), @('q5','1.0','3','33','VAR_CTX;VAR_QCTX;VAR_QSTART;VAR_DEMUX_PEER'))
+          $variants = @(@('rt10','1.0','3','33',''), @('rt11','1.1','3','33',''))
           $built = 0
           foreach ($v in $variants) {
             $tag,$wv,$nm,$km,$defs = $v
