@@ -66,7 +66,7 @@ jobs:
           if (-not $dump -or -not (Test-Path $dump)) { throw "dump not found: $dump" }
           $drv = "${{ github.event.inputs.driver }}"
           $sym = "srv*C:\sym*https://msdl.microsoft.com/download/symbols;$((Resolve-Path pdbs).Path)"
-          $cmds = ".symfix+ C:\sym; .reload /f; !analyze -v; .echo ===STACKKV; kv 60; .echo ===WDFLOG; .load wdfkd; !wdfkd.wdflogdump $drv; .echo ===WDFLDR; !wdfkd.wdfldr; .echo ===STACKS; !stacks 2 $drv; !stacks 2 NetAdapterCx; !stacks 2 ndis; .echo ===MODULES; lmt; .echo ===END; q"
+          $cmds = ".symfix+ C:\sym; .reload /f; !analyze -v; .echo ===STACKKV; kv 60; .echo ===WDFLOG; .load wdfkd; !wdfkd.wdflogdump $drv; .echo ===WDFLOG2; !wdfkd.wdflogdump NetAdapterCx; .echo ===WDFLDR; !wdfkd.wdfldr; .echo ===STACKS; !stacks 2 $drv; !stacks 2 NetAdapterCx; !stacks 2 ndis; .echo ===MODULES; lmt; .echo ===END; q"
           & $env:CDB -z $dump -y $sym -c $cmds -logo analysis.txt | Out-Null
           Get-Content analysis.txt -TotalCount 5
           Write-Host ("analysis.txt lines: " + (Get-Content analysis.txt).Count)
@@ -95,7 +95,9 @@ jobs:
           if ($i) { Emit 'analyze-stack' ($t[($i-1)..([Math]::Min($i+40,$t.Count-1))]) }
           $wl = ($t | Select-String -Pattern '^===WDFLOG' | Select-Object -First 1).LineNumber
           $we = ($t | Select-String -Pattern '^===WDFLDR' | Select-Object -First 1).LineNumber
-          if ($wl -and $we) { $seg = $t[($wl)..($we-2)]; $keep = @($seg | Where-Object { $_ -match 'rpiwifi|Tx|Rx|Queue|queue|fail|error|0x[Cc]0|STATUS|NetAdapter|adapter' }) ; if ($keep.Count -eq 0) { $keep = @($seg | Select-Object -Last 60) }; Emit 'wdflog' ($keep | Select-Object -Last 55) }
+          if ($wl -and $we) { $seg = $t[($wl)..($we-2)]; $keep = @($seg | Where-Object { $_ -notmatch 'RegistryQuery|WdfRegistry|imp_WdfRegistry' } | Where-Object { $_ -match 'rpiwifi|TxQueue|RxQueue|NetTx|NetRx|NxTx|NxRx|NxAdapter|NetAdapter|NAME_INVALID|C0000033|Create.*fail|failed' }) ; if ($keep.Count -eq 0) { $keep = @($seg | Select-Object -Last 60) }; Emit 'wdflog' ($keep | Select-Object -Last 55) }
+          $w2 = ($t | Select-String -Pattern '^===WDFLOG2' | Select-Object -First 1).LineNumber
+          if ($w2 -and $we) { $seg2 = $t[($w2)..($we-2)]; $k2 = @($seg2 | Where-Object { $_ -notmatch 'RegistryQuery|WdfRegistry' } | Where-Object { $_ -match 'rpiwifi|Queue|NxTx|NxRx|NAME_INVALID|C0000033|fail' }); if ($k2.Count -eq 0) { $k2 = @($seg2 | Select-Object -Last 40) }; Emit 'wdflog-netadaptercx' ($k2 | Select-Object -Last 55) }
           $sl = ($t | Select-String -Pattern '^===STACKS' | Select-Object -First 1).LineNumber
           $sm = ($t | Select-String -Pattern '^===MODULES' | Select-Object -First 1).LineNumber
           if ($sl -and $sm) { Emit 'stacks' ($t[($sl)..([Math]::Min($sl+60,$sm-2))]) }
