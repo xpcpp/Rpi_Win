@@ -226,7 +226,7 @@ jobs:
         continue-on-error: true
         run: |
           # the Pi runs Windows 11 22H2 (22621): find out which Cx versions its in-box WifiCx/NetAdapterCx accept
-          $variants = @(@('rt10','1.0','3','33',''), @('rt11','1.1','3','33',''))
+          $variants = @(,@('rt10','1.0','3','33',''))
           $built = 0
           foreach ($v in $variants) {
             $tag,$wv,$nm,$km,$defs = $v
@@ -238,7 +238,7 @@ jobs:
               -replace '<NETADAPTER_VERSION_MINOR>[^<]*</NETADAPTER_VERSION_MINOR>', "<NETADAPTER_VERSION_MINOR>$nm</NETADAPTER_VERSION_MINOR>" `
               -replace '<KMDF_VERSION_MINOR>[^<]*</KMDF_VERSION_MINOR>', "<KMDF_VERSION_MINOR>$km</KMDF_VERSION_MINOR>" `
               -creplace 'rpiwifi', "rpiwifi$tag" | Set-Content "$d\rpiwifi$tag.vcxproj" -Encoding UTF8
-            (Get-Content drivers\rpiwifi\rpiwifi.inf -Raw) -creplace 'ROOT\\RPIWIFI', "ROOT\RPIWIFI$($tag.ToUpper())" -creplace 'rpiwifi', "rpiwifi$tag" -replace 'KmdfLibraryVersion = 1.33', "KmdfLibraryVersion = 1.$km" | Set-Content "$d\rpiwifi$tag.inf" -Encoding ASCII
+            (Get-Content drivers\rpiwifi\rpiwifi.inf -Raw) -creplace 'RPIWIFI\\SWTEST', "RPIWIFI\SWTEST$($tag.ToUpper())" -creplace 'rpiwifi', "rpiwifi$tag" -replace 'KmdfLibraryVersion = 1.33', "KmdfLibraryVersion = 1.$km" | Set-Content "$d\rpiwifi$tag.inf" -Encoding ASCII
             msbuild "$d\rpiwifi$tag.vcxproj" `
               /p:Configuration=$env:CONFIG /p:Platform=$env:PLATFORM `
               /p:WindowsTargetPlatformVersion=$env:KIT_BUILD `

@@ -1,5 +1,5 @@
 ;
-; rpiwifi.inf - WiFiCx client driver for the Pi 4/400 onboard WiFi (software device ROOT\RPIWIFI for now)
+; rpiwifi.inf - WiFiCx client driver for the Pi 4/400 onboard WiFi (software device RPIWIFI\SWTEST for now)
 ; Structure follows Microsoft's wificxsampleclientkm.inf (NetAdapterCx needs the NDI/NetworkInterface keys).
 ;
 
@@ -25,7 +25,7 @@ rpiwifi.sys = 1,,
 %ManufacturerName% = Standard,NTarm64.10.0...16299
 
 [Standard.NTarm64.10.0...16299]
-%rpiwifi.DeviceDesc% = rpiwifi_Device.ndi, ROOT\RPIWIFI
+%rpiwifi.DeviceDesc% = rpiwifi_Device.ndi, RPIWIFI\SWTEST
 
 [rpiwifi_Device.ndi.NT]
 CopyFiles          = File_Copy
