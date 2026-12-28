@@ -28,30 +28,48 @@ static VOID CrumbInit(_In_ PUNICODE_STRING RegistryPath)
     g_CrumbKeyBytes = (USHORT)((n + (sizeof(suffix) / sizeof(WCHAR)) - 1) * sizeof(WCHAR));
 }
 
-static ULONG g_QMode;                      /* runtime test switches read from <service>\Parameters\QMode: 1=queue ctx+destroy 2=queue EvtStart/Stop 4=peer tx demux 8=wmm tx demux */
+static ULONG g_QMode;                      /* runtime test switches read from <service>\Parameters\QMode: 2=queue EvtStart/Stop (0x100=NO queue context, reproduces the old bug) 4=peer tx demux 8=wmm tx demux */
 
-static VOID ReadQMode(_In_ PUNICODE_STRING RegistryPath)
+static NTSTATUS OpenParams(_In_ PUNICODE_STRING RegistryPath, _In_ ACCESS_MASK Access, _In_ BOOLEAN Create, _Out_ PHANDLE Handle)
 {
     static const WCHAR suffix[] = L"\\Parameters";
     WCHAR path[300];
-    UNICODE_STRING key, vn;
+    UNICODE_STRING key;
     OBJECT_ATTRIBUTES oa;
-    HANDLE h;
-    UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 8];
-    ULONG got = 0;
+    ULONG disp;
     USHORT n = RegistryPath->Length / sizeof(WCHAR);
     if (n > 250) n = 250;
     RtlCopyMemory(path, RegistryPath->Buffer, n * sizeof(WCHAR));
     RtlCopyMemory(&path[n], suffix, sizeof(suffix));
     key.Buffer = path; key.Length = (USHORT)((n + (sizeof(suffix) / sizeof(WCHAR)) - 1) * sizeof(WCHAR)); key.MaximumLength = sizeof(path);
     InitializeObjectAttributes(&oa, &key, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    g_QMode = 0;
-    if (NT_SUCCESS(ZwOpenKey(&h, KEY_QUERY_VALUE, &oa))) {
-        RtlInitUnicodeString(&vn, L"QMode");
+    return Create ? ZwCreateKey(Handle, Access, &oa, 0, NULL, REG_OPTION_NON_VOLATILE, &disp) : ZwOpenKey(Handle, Access, &oa);
+}
+
+static ULONG ReadParamDword(_In_ PUNICODE_STRING RegistryPath, _In_ PCWSTR Name, _In_ ULONG Default)
+{
+    UNICODE_STRING vn;
+    HANDLE h;
+    UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 8];
+    ULONG got = 0, v = Default;
+    if (NT_SUCCESS(OpenParams(RegistryPath, KEY_QUERY_VALUE, FALSE, &h))) {
+        RtlInitUnicodeString(&vn, Name);
         if (NT_SUCCESS(ZwQueryValueKey(h, &vn, KeyValuePartialInformation, buf, sizeof(buf), &got))) {
             PKEY_VALUE_PARTIAL_INFORMATION pi = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
-            if (pi->Type == REG_DWORD && pi->DataLength == sizeof(ULONG)) g_QMode = *(PULONG)pi->Data;
+            if (pi->Type == REG_DWORD && pi->DataLength == sizeof(ULONG)) v = *(PULONG)pi->Data;
         }
+        ZwClose(h);
+    }
+    return v;
+}
+
+static VOID WriteParamDword(_In_ PUNICODE_STRING RegistryPath, _In_ PCWSTR Name, _In_ ULONG Value)
+{
+    UNICODE_STRING vn;
+    HANDLE h;
+    if (NT_SUCCESS(OpenParams(RegistryPath, KEY_SET_VALUE, TRUE, &h))) {
+        RtlInitUnicodeString(&vn, Name);
+        (VOID)ZwSetValueKey(h, &vn, 0, REG_DWORD, &Value, sizeof(Value));
         ZwClose(h);
     }
 }
@@ -196,7 +214,15 @@ NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING Regi
     WDF_DRIVER_CONFIG cfg;
     NTSTATUS st;
     CrumbInit(RegistryPath);
-    ReadQMode(RegistryPath);
+    /* BOOT SAFETY: an experimental build must never run unattended. Parameters\Armed: 0 = refuse to load (default),
+     * 1 = run once and disarm immediately (so the next boot cannot hang on a bad build), 2 = permanent (validated builds only). */
+    {
+        ULONG armed = ReadParamDword(RegistryPath, L"Armed", 0);
+        Crumb(L"A_Armed", armed);
+        if (armed == 0) return STATUS_NOT_SUPPORTED;
+        if (armed == 1) WriteParamDword(RegistryPath, L"Armed", 0);
+    }
+    g_QMode = ReadParamDword(RegistryPath, L"QMode", 0);
     Crumb(L"G_QMode", g_QMode);
     Crumb(L"A_DriverEntry", 1);
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
@@ -332,7 +358,8 @@ NTSTATUS EvtAdapterCreateTxQueue(_In_ NETADAPTER Adapter, _Inout_ NETTXQUEUE_INI
     NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtQueueAdvance, EvtQueueSetNotificationEnabled, EvtQueueCancel);
     if (g_QMode & 2) { qcfg.EvtStart = EvtQueueStart; qcfg.EvtStop = EvtQueueStop; }
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
-    if (g_QMode & 1) { WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_QUEUE); attr.EvtDestroyCallback = EvtQueueDestroy; }
+    /* NetAdapterCx allocates its own context from these attributes: without a context type it fails with STATUS_OBJECT_NAME_INVALID (proved by the WDF log of the hang dump) */
+    if (!(g_QMode & 0x100)) { WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_QUEUE); attr.EvtDestroyCallback = EvtQueueDestroy; }
     { NTSTATUS qs = NetTxQueueCreate(TxQueueInit, &attr, &qcfg, &q); Crumb(L"F_TxQueueCreate", (ULONG)qs); return qs; }
 }
 
@@ -345,7 +372,8 @@ NTSTATUS EvtAdapterCreateRxQueue(_In_ NETADAPTER Adapter, _Inout_ NETRXQUEUE_INI
     NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtQueueAdvance, EvtQueueSetNotificationEnabled, EvtQueueCancel);
     if (g_QMode & 2) { qcfg.EvtStart = EvtQueueStart; qcfg.EvtStop = EvtQueueStop; }
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
-    if (g_QMode & 1) { WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_QUEUE); attr.EvtDestroyCallback = EvtQueueDestroy; }
+    /* NetAdapterCx allocates its own context from these attributes: without a context type it fails with STATUS_OBJECT_NAME_INVALID (proved by the WDF log of the hang dump) */
+    if (!(g_QMode & 0x100)) { WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_QUEUE); attr.EvtDestroyCallback = EvtQueueDestroy; }
     { NTSTATUS qs = NetRxQueueCreate(RxQueueInit, &attr, &qcfg, &q); Crumb(L"F_RxQueueCreate", (ULONG)qs); return qs; }
 }
 
