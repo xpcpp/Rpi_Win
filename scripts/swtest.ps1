@@ -51,7 +51,7 @@ try {
   }
   $c = Get-ItemProperty "$svc\Crumbs" -ErrorAction SilentlyContinue
   if ($c) { $c.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | Sort-Object Name | ForEach-Object { L ('  {0,-26} = 0x{1:X8}' -f $_.Name, [uint32]$_.Value) } }
-} finally {
+} catch { L ('ERROR: ' + $_.Exception.GetType().Name + ': ' + $_.Exception.Message) } finally {
   if ($h -and $h -ne [IntPtr]::Zero) { L 'closing software device (removal)'; [SwDev]::SwDeviceClose($h); L 'closed' }
   L 'DONE'
 }
