@@ -8,7 +8,16 @@ on:
     inputs:
       dump:
         description: 'Path of the dump inside the repo (e.g. dumps/xyz.dmp)'
-        required: true
+        required: false
+        default: ''
+      dump_url:
+        description: 'URL of a zipped dump (release asset); used when dump is empty'
+        required: false
+        default: ''
+      driver:
+        description: 'Service/driver name for !wdflogdump (e.g. rpiwifib0)'
+        required: false
+        default: 'rpiwifib0'
 
 jobs:
   analyze:
@@ -42,12 +51,22 @@ jobs:
           Get-ChildItem pkgx -Recurse -Filter *.pdb | Copy-Item -Destination pdbs\
           Get-ChildItem pdbs | Format-Table Name,Length
 
+      - name: Fetch dump from URL
+        if: github.event.inputs.dump == '' && github.event.inputs.dump_url != ''
+        run: |
+          Invoke-WebRequest "${{ github.event.inputs.dump_url }}" -OutFile dump.zip
+          Expand-Archive dump.zip dumpx -Force
+          $f = Get-ChildItem dumpx -Recurse -Filter *.dmp | Select-Object -First 1
+          "DUMP_PATH=$($f.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "dump: $($f.FullName) $([int]($f.Length/1MB)) MB"
+
       - name: Analyze
         run: |
-          $dump = "${{ github.event.inputs.dump }}"
-          if (-not (Test-Path $dump)) { throw "dump not found: $dump" }
+          $dump = if ("${{ github.event.inputs.dump }}" -ne '') { "${{ github.event.inputs.dump }}" } else { $env:DUMP_PATH }
+          if (-not $dump -or -not (Test-Path $dump)) { throw "dump not found: $dump" }
+          $drv = "${{ github.event.inputs.driver }}"
           $sym = "srv*C:\sym*https://msdl.microsoft.com/download/symbols;$((Resolve-Path pdbs).Path)"
-          $cmds = '.symfix+ C:\sym; .reload /f; !analyze -v; .echo ===STACKKV; kv 60; .echo ===MODULES; lmt; .echo ===END; q'
+          $cmds = ".symfix+ C:\sym; .reload /f; !analyze -v; .echo ===STACKKV; kv 60; .echo ===WDFLOG; .load wdfkd; !wdfkd.wdflogdump $drv; .echo ===WDFLDR; !wdfkd.wdfldr; .echo ===STACKS; !stacks 2 $drv; !stacks 2 NetAdapterCx; !stacks 2 ndis; .echo ===MODULES; lmt; .echo ===END; q"
           & $env:CDB -z $dump -y $sym -c $cmds -logo analysis.txt | Out-Null
           Get-Content analysis.txt -TotalCount 5
           Write-Host ("analysis.txt lines: " + (Get-Content analysis.txt).Count)
@@ -74,5 +93,11 @@ jobs:
           Emit 'analyze-keys' $keys
           $i = ($t | Select-String -Pattern '^STACK_TEXT' | Select-Object -First 1).LineNumber
           if ($i) { Emit 'analyze-stack' ($t[($i-1)..([Math]::Min($i+40,$t.Count-1))]) }
+          $wl = ($t | Select-String -Pattern '^===WDFLOG' | Select-Object -First 1).LineNumber
+          $we = ($t | Select-String -Pattern '^===WDFLDR' | Select-Object -First 1).LineNumber
+          if ($wl -and $we) { $seg = $t[($wl)..($we-2)]; $keep = @($seg | Where-Object { $_ -match 'rpiwifi|Tx|Rx|Queue|queue|fail|error|0x[Cc]0|STATUS|NetAdapter|adapter' }) ; if ($keep.Count -eq 0) { $keep = @($seg | Select-Object -Last 60) }; Emit 'wdflog' ($keep | Select-Object -Last 55) }
+          $sl = ($t | Select-String -Pattern '^===STACKS' | Select-Object -First 1).LineNumber
+          $sm = ($t | Select-String -Pattern '^===MODULES' | Select-Object -First 1).LineNumber
+          if ($sl -and $sm) { Emit 'stacks' ($t[($sl)..([Math]::Min($sl+60,$sm-2))]) }
           $k = ($t | Select-String -Pattern '===STACKKV' | Select-Object -First 1).LineNumber
           if ($k) { Emit 'kv-stack' ($t[($k)..([Math]::Min($k+45,$t.Count-1))]) }
