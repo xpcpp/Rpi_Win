@@ -12,8 +12,8 @@ public class SwDev {
   public struct SW_DEVICE_CREATE_INFO { public uint cbSize; public string pszInstanceId; public IntPtr pszzHardwareIds; public IntPtr pszzCompatibleIds; public IntPtr pContainerId; public uint CapabilityFlags; public string pszDeviceDescription; public string pszDeviceLocation; public IntPtr pSecurityDescriptor; }
   [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet=CharSet.Unicode)]
   public delegate void CreateCb(IntPtr hSwDevice, int createResult, IntPtr ctx, string instanceId);
-  [DllImport("cfgmgr32.dll", CharSet=CharSet.Unicode)] public static extern int SwDeviceCreate(string enumerator, string parent, ref SW_DEVICE_CREATE_INFO info, uint cProps, IntPtr props, CreateCb cb, IntPtr ctx, out IntPtr h);
-  [DllImport("cfgmgr32.dll")] public static extern void SwDeviceClose(IntPtr h);
+  [DllImport("swdevice.dll", CharSet=CharSet.Unicode)] public static extern int SwDeviceCreate(string enumerator, string parent, ref SW_DEVICE_CREATE_INFO info, uint cProps, IntPtr props, CreateCb cb, IntPtr ctx, out IntPtr h);
+  [DllImport("swdevice.dll")] public static extern void SwDeviceClose(IntPtr h);
   public static int Result; public static string InstanceId; public static System.Threading.ManualResetEvent Done = new System.Threading.ManualResetEvent(false);
   static CreateCb keep;
   public static IntPtr Create(string hwid, string desc, out int hr) {
@@ -52,6 +52,6 @@ try {
   $c = Get-ItemProperty "$svc\Crumbs" -ErrorAction SilentlyContinue
   if ($c) { $c.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | Sort-Object Name | ForEach-Object { L ('  {0,-26} = 0x{1:X8}' -f $_.Name, [uint32]$_.Value) } }
 } finally {
-  if ($h) { L 'closing software device (removal)'; [SwDev]::SwDeviceClose($h); L 'closed' }
+  if ($h -and $h -ne [IntPtr]::Zero) { L 'closing software device (removal)'; [SwDev]::SwDeviceClose($h); L 'closed' }
   L 'DONE'
 }
