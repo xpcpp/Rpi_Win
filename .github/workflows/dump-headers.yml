@@ -11,7 +11,7 @@ jobs:
         run: |
           $k = "${env:ProgramFiles(x86)}\Windows Kits\10"
           New-Item -ItemType Directory h | Out-Null
-          Get-ChildItem "$k\Include\10.0.26100.0" -Recurse -Include 'ntddsd.h','sdbus.h','sdioctl.h' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName ("h\" + $_.Name) -Force; $_.FullName | Out-File h\_paths.txt -Append }
+          Get-ChildItem "$k\Include\10.0.26100.0" -Recurse -Include 'ntddsd.h','sdbus.h','sdioctl.h','sddef.h' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName ("h\" + $_.Name) -Force; $_.FullName | Out-File h\_paths.txt -Append }
           Get-ChildItem "$k\Lib\10.0.26100.0\km\arm64" -Filter 'sd*.lib' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName | Out-File h\_libs.txt -Append }
           Compress-Archive -Path h\* -DestinationPath sdk-headers.zip -Force
       - name: Publish as release asset
