@@ -1,0 +1,57 @@
+name: build-rust
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'rust/**'
+      - '.github/workflows/build-rust.yml'
+
+concurrency:
+  group: build-rust
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  KIT_BUILD: 10.0.26100.0
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tooling
+        run: |
+          rustup --version; rustc --version; cargo --version
+          rustup target add aarch64-pc-windows-msvc
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (Test-Path "$llvm\libclang.dll") { "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV; & "$llvm\clang.exe" --version | Select-Object -First 1 } else { Write-Host "::warning::no LLVM on runner" }
+          $k = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          Write-Host ("WDK km headers: " + (Test-Path "$k\Include\$env:KIT_BUILD\km\ntddk.h") + "  libs: " + (Test-Path "$k\Lib\$env:KIT_BUILD\km\arm64\ntoskrnl.lib"))
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-${{ hashFiles('rust/**/Cargo.toml') }}-v1
+
+      - name: Build rpiwlan (aarch64-pc-windows-msvc)
+        id: build
+        continue-on-error: true
+        working-directory: rust
+        run: |
+          cargo build --release --target aarch64-pc-windows-msvc -p rpiwlan 2>&1 | Tee-Object -FilePath ..\cargo-build.log
+          exit $LASTEXITCODE
+
+      - name: Report
+        if: always()
+        run: |
+          $t = Get-Content cargo-build.log -ErrorAction SilentlyContinue
+          $err = @($t | Where-Object { $_ -match '^(error|warning: unused)|error\[|error:|panicked|could not|failed' } | Select-Object -First 25)
+          if ($err.Count) { Write-Host ("::error title=cargo-errors::" + ($err -join "%0A")) }
+          Write-Host ("::notice title=cargo-tail::" + (($t | Select-Object -Last 12) -join "%0A"))
+          Get-ChildItem rust\target\aarch64-pc-windows-msvc\release -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.dll','.sys','.lib','.pdb' } | ForEach-Object { Write-Host ("::notice title=artifact::{0} {1}" -f $_.Name, $_.Length) }

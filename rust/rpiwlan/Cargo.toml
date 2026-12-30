@@ -1,0 +1,22 @@
+[package]
+name = "rpiwlan"
+version = "0.1.0"
+edition = "2021"
+description = "Raspberry Pi 4/400 CYW43455 SDIO WLAN primitives driver (Rust, WDM)"
+license = "MIT OR Apache-2.0"
+
+[package.metadata.wdk.driver-model]
+driver-type = "WDM"
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+
+[build-dependencies]
+wdk-build = "0.6.0"
+
+[dependencies]
+wdk = "0.5.0"
+wdk-alloc = "0.4.2"
+wdk-panic = "0.5.0"
+wdk-sys = "0.5.2"
