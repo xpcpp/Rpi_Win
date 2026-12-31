@@ -1,0 +1,55 @@
+;
+; rpiwlan.inf - Rust KMDF function driver for the Pi 4/400 WiFi chip (SDIO function 1): raw SD bus primitives for user mode
+;
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ManufacturerName%
+CatalogFile=rpiwlan.cat
+DriverVer=01/01/2026,2.0.0.0
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rpiwlan.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTarm64
+
+[Standard.NTarm64]
+%DeviceDesc%=Rpiwlan_Device, SD\VID_02d0&PID_a9a6&FN_1
+
+[Rpiwlan_Device.NT]
+CopyFiles=Drivers_Dir
+
+[Drivers_Dir]
+rpiwlan.sys
+
+[Rpiwlan_Device.NT.Services]
+AddService=rpiwlan,%SPSVCINST_ASSOCSERVICE%,Rpiwlan_Service_Inst
+
+[Rpiwlan_Service_Inst]
+DisplayName    = %DeviceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %13%\rpiwlan.sys
+
+[Rpiwlan_Device.NT.Wdf]
+KmdfService = rpiwlan, Rpiwlan_wdfsect
+
+[Rpiwlan_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ManufacturerName = "Rpi_Win"
+DiskName = "rpiwlan installation disk"
+DeviceDesc = "Raspberry Pi 4/400 WiFi chip SDIO function 1 (Rust SD primitives)"

@@ -206,16 +206,24 @@ jobs:
             "/flp2:logfile=full.log;verbosity=normal"
           exit $LASTEXITCODE
 
-      - name: Build sdioprobe (ARM64, KMDF SDIO function driver)
-        id: build_probe
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-${{ hashFiles('rust/**/Cargo.toml') }}-v1
+
+      - name: Build Rust drivers and tools (aarch64-pc-windows-msvc)
+        id: build_rust
         continue-on-error: true
+        working-directory: rust
         run: |
-          msbuild drivers\sdio-probe\sdioprobe.vcxproj `
-            /p:Configuration=$env:CONFIG /p:Platform=$env:PLATFORM `
-            /p:WindowsTargetPlatformVersion=$env:KIT_BUILD `
-            /p:SignMode=Off /p:EnableInf2cat=false /p:TreatWarningAsError=false /p:RunCodeAnalysis=false `
-            /p:ApiValidator_Enable=false /p:EnableInfVerif=false /p:InfVerif_Enable=false `
-            /v:m "/flp1:logfile=errors-probe.log;errorsonly;verbosity=quiet" "/flp2:logfile=full-probe.log;verbosity=normal"
+          rustup target add aarch64-pc-windows-msvc
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (Test-Path "$llvm\libclang.dll") { $env:LIBCLANG_PATH = $llvm }
+          cargo build --release --target aarch64-pc-windows-msvc --workspace 2>&1 | Tee-Object -FilePath ..\cargo-build.log
           exit $LASTEXITCODE
 
       - name: Stop leftover build processes
@@ -231,7 +239,7 @@ jobs:
             $t = $text -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'
             Write-Host "::error title=$title::$t"
           }
-          foreach ($pair in @(@('sdhc','errors.log','full.log'), @('probe','errors-probe.log','full-probe.log'))) {
+          foreach ($pair in @(@('sdhc','errors.log','full.log'))) {
             $name,$el,$fl = $pair
             if (Test-Path $el) {
               $e = Get-Content $el -Raw
@@ -253,18 +261,21 @@ jobs:
 
       - name: Collect outputs
         run: |
-          New-Item -ItemType Directory dist\sdhc, dist\sdiofn | Out-Null
+          New-Item -ItemType Directory dist\sdhc, dist\rpiwlan | Out-Null
           foreach ($n in 'bcm2836sdhc.sys','bcm2836sdhc.inf','bcm2836sdhc.pdb') {
             $f = Get-ChildItem upstream -Recurse -Filter $n |
                  Where-Object FullName -match 'ARM64' | Select-Object -First 1
             if (-not $f) { throw "missing build output: $n" }
             Copy-Item $f.FullName dist\sdhc\
           }
-          foreach ($n in 'sdioprobe.sys','sdioprobe.inf','sdioprobe.pdb') {
-            $f = Get-ChildItem drivers\sdio-probe -Recurse -Filter $n -ErrorAction SilentlyContinue |
-                 Where-Object FullName -match 'ARM64' | Select-Object -First 1
-            if ($f) { Copy-Item $f.FullName dist\sdiofn\ } else { Write-Host "::warning::sdioprobe output missing: $n" }
-          }
+          $rel = 'rust\target\aarch64-pc-windows-msvc\release'
+          if (Test-Path "$rel\rpiwlan.dll") {
+            Copy-Item "$rel\rpiwlan.dll" dist\rpiwlan\rpiwlan.sys
+            Copy-Item rust\rpiwlan\rpiwlan.inf dist\rpiwlan\
+            if (Test-Path "$rel\rpiwlan.pdb") { Copy-Item "$rel\rpiwlan.pdb" dist\rpiwlan\ }
+          } else { Write-Host "::warning::rpiwlan.dll missing" }
+          New-Item -ItemType Directory dist\bin -Force | Out-Null
+          Get-ChildItem $rel -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName dist\bin\ }
           Get-ChildItem dist -Recurse | Format-Table FullName,Length
 
       - name: Sign (throw-away test certificate) and make catalogs
@@ -279,7 +290,7 @@ jobs:
           $signtool = "$kits\x64\signtool.exe"
           $inf2cat = "$kits\x86\Inf2Cat.exe"
           if (-not (Test-Path $signtool) -or -not (Test-Path $inf2cat)) { throw "signtool/Inf2Cat not found in $kits" }
-          $signDirs = @('dist\sdhc','dist\sdiofn')
+          $signDirs = @('dist\sdhc','dist\rpiwlan')
           foreach ($d in $signDirs) {
             $sys = Get-ChildItem $d -Filter *.sys -ErrorAction SilentlyContinue | Select-Object -First 1
             if (-not $sys) { Write-Host "skip $d (no .sys)"; continue }
@@ -312,10 +323,12 @@ jobs:
             --notes "Built from ${{ github.sha }} by workflow run ${{ github.run_number }}. Use scripts/pi-test.ps1."
           exit $LASTEXITCODE
 
-      - name: Fail the job if the probe driver did not build
-        if: steps.build_probe.outcome == 'failure'
+      - name: Fail the job if the Rust build failed
+        if: steps.build_rust.outcome == 'failure'
         run: |
-          Write-Host "::error::sdioprobe did not build - see the msbuild-errors-probe annotation"
+          $t = Get-Content cargo-build.log -ErrorAction SilentlyContinue
+          $err = @($t | Where-Object { $_ -match 'error' } | Select-Object -First 25)
+          Write-Host ("::error title=cargo-errors::" + ($err -join "%0A"))
           exit 1
 
       - name: Upload build log
