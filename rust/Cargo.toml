@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["rpiwlan"]
+members = ["rpiwlan", "wlanbridge"]
 
 [profile.dev]
 panic = "abort"

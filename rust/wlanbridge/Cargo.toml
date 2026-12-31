@@ -1,0 +1,14 @@
+[package]
+name = "wlanbridge"
+version = "0.1.0"
+edition = "2021"
+description = "User-mode WiFi stack for the Raspberry Pi 4/400 CYW43455 on Windows (talks to rpiwlan.sys)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_Devices_DeviceAndDriverInstallation",
+] }
