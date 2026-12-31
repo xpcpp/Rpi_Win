@@ -1,12 +1,14 @@
 [package]
 name = "rpiwlan"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Raspberry Pi 4/400 CYW43455 SDIO WLAN primitives driver (Rust, WDM)"
+description = "Raspberry Pi 4/400 CYW43455 SDIO function driver: raw SD bus primitives for user mode (Rust, KMDF)"
 license = "MIT OR Apache-2.0"
 
 [package.metadata.wdk.driver-model]
-driver-type = "WDM"
+driver-type = "KMDF"
+kmdf-version-major = 1
+target-kmdf-version-minor = 33
 
 [lib]
 crate-type = ["cdylib"]
