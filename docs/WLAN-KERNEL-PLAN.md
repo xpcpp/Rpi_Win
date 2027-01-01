@@ -26,3 +26,9 @@ Faisla 2027-01-01. Yeh docs/WLAN-USERMODE-PLAN.md ki jagah leta hai.
 ## Status
 - 2027-01-01: K1 Pi par verified (rpisdio FN_1 par, Open_St=0, CCCR=0x32, device restart bina crash). rpiwlan disabled. Agla: K2.
 - 2027-01-01: K2 Pi par verified: Run_St=0, CLM 19/19, fw 7.45.96.252, MAC dc:a6:32:f3.., escan 6 AP, Windows restart ke bina. Agla: K3.
+
+## Incident 2027-01-01: K3 install par BugCheck 0x13A
+- rpiwifi install ke dauran kernel heap corruption. Minidump 010127-22375-01.dmp: stack par rpiwifi.sys, Wdf01000, WDFLDR (symbols ke bina, stack scan).
+- Crumbs nahi bane: andaza hai ki crash load/class binding ke aas-paas hua, jahan Armed gate nahi bachata. Root cause unproven.
+- Doosra suspect: usi boot me pehle chala rpisdio K2 run (pool corruption baad me pakdi gayi ho sakti hai).
+- Jab tak dump analyze na ho, rpiwifi install mat karo. Device, package, service hata diye gaye.
