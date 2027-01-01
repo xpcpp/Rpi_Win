@@ -1,15 +1,17 @@
-// K1: WDM SDIO function driver for CYW43455 F1. No network objects.
+// K1/K2: WDM SDIO function driver for CYW43455 F1. No network objects.
 // WDM (not KMDF) on purpose: see the header comment in drivers/sdio-probe/sdioprobe.c.
 #include <ntddk.h>
 #include <initguid.h>
 #include <ntddsd.h>
-#include "rpiproto.h"
+#include "wlan.h"
 
 struct DevCtx {
     PDEVICE_OBJECT Lower;
     PDEVICE_OBJECT Pdo;
     SDBUS_INTERFACE_STANDARD Bus;
     BOOLEAN BusOpen;
+    PKTHREAD Worker;
+    Wlan W;
 };
 
 static UNICODE_STRING g_Params;   // <service key>\Parameters
@@ -48,6 +50,13 @@ static BOOLEAN TakeArm()
 
 static void CloseBus(DevCtx *c)
 {
+    // The worker uses the bus: stop and wait for it first.
+    InterlockedExchange(&c->W.Stop, 1);
+    if (c->Worker) {
+        KeWaitForSingleObject(c->Worker, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(c->Worker);
+        c->Worker = NULL;
+    }
     if (c->BusOpen && c->Bus.InterfaceDereference) c->Bus.InterfaceDereference(c->Bus.Context);
     c->BusOpen = FALSE;
 }
@@ -68,37 +77,35 @@ static NTSTATUS OpenBus(DevCtx *c)
     return st;
 }
 
-// CMD52 read of function 0 register 0 (CCCR/SDIO revision).
-static NTSTATUS ReadCccr(DevCtx *c, UCHAR *value)
+static void Worker(PVOID context)
 {
-    static const SDCMD_DESCRIPTOR read = { SDCMD_IO_RW_DIRECT, SDCC_STANDARD, SDTD_READ, SDTT_CMD_ONLY, SDRT_5 };
-    SDBUS_REQUEST_PACKET p;
-    RtlZeroMemory(&p, sizeof(p));
-    p.RequestFunction = SDRF_DEVICE_COMMAND;
-    p.Parameters.DeviceCommand.CmdDesc = read;
-    NTSTATUS st = SdBusSubmitRequest(c->Bus.Context, &p);
-    *value = NT_SUCCESS(st) ? p.ResponseData.AsUCHAR[0] : 0;
-    return st;
+    WlanRun(&static_cast<DevCtx *>(context)->W);
+    PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+// Firmware boot takes seconds, so it runs on its own thread, not inside the PnP IRP.
 static void Start(DevCtx *c)
 {
     if (!TakeArm()) { Crumb(L"Stage", 1); return; }   // device starts, bus untouched
-
-    // Proves the Rust library is linked and callable.
-    UCHAR frame[64];
-    static const UCHAR ver[] = "ver";
-    Crumb(L"Proto_Len", (ULONG)rp_build_control(frame, sizeof(frame), 0, 1, 262, false, ver, sizeof(ver), 16));
+    Crumb(L"Build", 2);
+    Crumb(L"Done", 0);
 
     NTSTATUS st = OpenBus(c);
     Crumb(L"Open_St", (ULONG)st);
     if (!NT_SUCCESS(st)) return;
 
-    UCHAR rev = 0;
-    st = ReadCccr(c, &rev);
-    Crumb(L"Cccr_St", (ULONG)st);
-    Crumb(L"Cccr_Rev", rev);
-    Crumb(L"Stage", 2);
+    RtlZeroMemory(&c->W, sizeof(c->W));
+    c->W.Bus = c->Bus;
+    c->W.Params = g_ParamsBuf;
+
+    HANDLE thread;
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    st = PsCreateSystemThread(&thread, THREAD_ALL_ACCESS, &oa, NULL, NULL, Worker, c);
+    if (!NT_SUCCESS(st)) { Crumb(L"Thread_St", (ULONG)st); return; }
+    ObReferenceObjectByHandle(thread, THREAD_ALL_ACCESS, NULL, KernelMode,
+                              reinterpret_cast<PVOID *>(&c->Worker), NULL);
+    ZwClose(thread);
 }
 
 static NTSTATUS PassDown(PDEVICE_OBJECT dev, PIRP irp)

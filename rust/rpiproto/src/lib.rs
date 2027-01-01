@@ -7,6 +7,7 @@ pub mod ffi;
 pub mod nvram;
 pub mod sdpcm;
 pub mod event;
+pub mod erom;
 
 #[cfg(not(test))]
 #[panic_handler]

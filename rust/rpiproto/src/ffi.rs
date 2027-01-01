@@ -95,3 +95,12 @@ pub unsafe extern "C" fn rp_build_nvram(p: *const u8, n: usize, out: *mut u8, ca
         _ => 0,
     }
 }
+
+/// Parses `n` EROM words into at most `cap` cores, returns the count.
+#[no_mangle]
+pub unsafe extern "C" fn rp_erom_scan(words: *const u32, n: usize, out: *mut crate::erom::Core, cap: usize) -> usize {
+    if words.is_null() || out.is_null() || n > 0x10000 || cap > 64 {
+        return 0;
+    }
+    crate::erom::scan(slice::from_raw_parts(words, n), slice::from_raw_parts_mut(out, cap))
+}

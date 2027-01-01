@@ -4,7 +4,7 @@ Class=System
 ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider=%Mfg%
 CatalogFile=rpisdio.cat
-DriverVer=01/01/2027,0.1.0.0
+DriverVer=01/01/2027,0.2.0.0
 PnpLockdown=1
 
 [DestinationDirs]

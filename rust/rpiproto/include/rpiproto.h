@@ -10,6 +10,9 @@ struct rp_frame { uint16_t len; uint8_t seq, channel, data_offset, credit; };
 struct rp_event { uint32_t kind, status, reason; uint16_t flags; size_t data_off, data_len; };
 struct rp_bss { uint8_t bssid[6]; uint8_t ssid_len; uint8_t ssid[32]; uint16_t chanspec; int16_t rssi; };
 
+struct rp_core { uint32_t id, base, wrap, rev; };
+
+size_t rp_erom_scan(const uint32_t *words, size_t n, rp_core *out, size_t cap);
 bool   rp_parse_header(const uint8_t *p, size_t n, rp_frame *out);
 size_t rp_build_control(uint8_t *out, size_t cap, uint8_t tx_seq, uint16_t req_id, uint32_t cmd,
                         bool set, const uint8_t *payload, size_t plen, size_t resp_len);
