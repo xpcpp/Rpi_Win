@@ -25,3 +25,4 @@ Faisla 2027-01-01. Yeh docs/WLAN-USERMODE-PLAN.md ki jagah leta hai.
 
 ## Status
 - 2027-01-01: K1 Pi par verified (rpisdio FN_1 par, Open_St=0, CCCR=0x32, device restart bina crash). rpiwlan disabled. Agla: K2.
+- 2027-01-01: K2 Pi par verified: Run_St=0, CLM 19/19, fw 7.45.96.252, MAC dc:a6:32:f3.., escan 6 AP, Windows restart ke bina. Agla: K3.
