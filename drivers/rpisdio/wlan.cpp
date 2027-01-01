@@ -1,7 +1,7 @@
 // K2: CYW43455 boot + control channel + scan. Port of drivers/sdio-probe/sdioprobe.c;
 // all parsing of device/file data is done by the Rust rpiproto library.
-#include <ntstrsafe.h>
 #include "wlan.h"
+#include <ntstrsafe.h>
 
 #define TAG 'dSpR'
 #define FW_DIR L"\\??\\C:\\rpiwin\\fw\\brcmfmac43456-sdio"
