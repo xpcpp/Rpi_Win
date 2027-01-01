@@ -22,3 +22,6 @@ Faisla 2027-01-01. Yeh docs/WLAN-USERMODE-PLAN.md ki jagah leta hai.
 - Experimental driver `Armed` registry flag ke peeche (one-shot), registry breadcrumbs.
 - Har WDF object (khaaskar Tx/Rx queue) ke attributes me context type.
 - Unvalidated build auto-load nahi. Test bina restart; hang ho to analyze-dump workflow.
+
+## Status
+- 2027-01-01: K1 Pi par verified (rpisdio FN_1 par, Open_St=0, CCCR=0x32, device restart bina crash). rpiwlan disabled. Agla: K2.
