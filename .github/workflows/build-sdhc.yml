@@ -16,6 +16,7 @@ on:
     paths:
       - 'patches/**'
       - 'drivers/rpisdio/**'
+      - 'drivers/rpiwifi/**'
       - '.github/workflows/**'
 
 concurrency:
@@ -244,6 +245,18 @@ jobs:
             /v:m "/flp1:logfile=errors-sdio.log;errorsonly;verbosity=quiet"
           exit $LASTEXITCODE
 
+      - name: Build rpiwifi (C++ WiFiCx client)
+        id: build_wifi
+        continue-on-error: true
+        run: |
+          msbuild drivers\rpiwifi\rpiwifi.vcxproj `
+            /p:Configuration=$env:CONFIG /p:Platform=$env:PLATFORM `
+            /p:WindowsTargetPlatformVersion=$env:KIT_BUILD `
+            /p:SignMode=Off /p:EnableInf2cat=false /p:TreatWarningAsError=false /p:RunCodeAnalysis=false `
+            /p:ApiValidator_Enable=false /p:EnableInfVerif=false /p:InfVerif_Enable=false `
+            /v:m "/flp1:logfile=errors-wifi.log;errorsonly;verbosity=quiet"
+          exit $LASTEXITCODE
+
       - name: Stop leftover build processes
         if: always()
         run: |
@@ -257,7 +270,7 @@ jobs:
             $t = $text -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'
             Write-Host "::error title=$title::$t"
           }
-          foreach ($pair in @(@('sdhc','errors.log','full.log'),@('rpisdio','errors-sdio.log','none.log'))) {
+          foreach ($pair in @(@('sdhc','errors.log','full.log'),@('rpisdio','errors-sdio.log','none.log'),@('rpiwifi','errors-wifi.log','none.log'))) {
             $name,$el,$fl = $pair
             if (Test-Path $el) {
               $e = Get-Content $el -Raw
@@ -296,6 +309,10 @@ jobs:
           $sd = Get-ChildItem drivers\rpisdio -Recurse -Filter rpisdio.sys -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($sd) { Copy-Item $sd.FullName dist\rpisdio\; Copy-Item drivers\rpisdio\rpisdio.inf dist\rpisdio\ }
           else { Write-Host "::warning::rpisdio.sys missing" }
+          New-Item -ItemType Directory dist\rpiwifi -Force | Out-Null
+          $wf = Get-ChildItem drivers\rpiwifi -Recurse -Filter rpiwifi.sys -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($wf) { Copy-Item $wf.FullName dist\rpiwifi\; Copy-Item drivers\rpiwifi\rpiwifi.inf dist\rpiwifi\ }
+          else { Write-Host "::warning::rpiwifi.sys missing" }
           New-Item -ItemType Directory dist\bin -Force | Out-Null
           Get-ChildItem $rel -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName dist\bin\ }
           Get-ChildItem dist -Recurse | Format-Table FullName,Length
@@ -312,7 +329,7 @@ jobs:
           $signtool = "$kits\x64\signtool.exe"
           $inf2cat = "$kits\x86\Inf2Cat.exe"
           if (-not (Test-Path $signtool) -or -not (Test-Path $inf2cat)) { throw "signtool/Inf2Cat not found in $kits" }
-          $signDirs = @('dist\sdhc','dist\rpiwlan','dist\rpisdio')
+          $signDirs = @('dist\sdhc','dist\rpiwlan','dist\rpisdio','dist\rpiwifi')
           foreach ($d in $signDirs) {
             $sys = Get-ChildItem $d -Filter *.sys -ErrorAction SilentlyContinue | Select-Object -First 1
             if (-not $sys) { Write-Host "skip $d (no .sys)"; continue }
@@ -352,6 +369,10 @@ jobs:
           $err = @($t | Where-Object { $_ -match 'error' } | Select-Object -First 25)
           Write-Host ("::error title=cargo-errors::" + ($err -join "%0A"))
           exit 1
+
+      - name: Fail the job if rpiwifi failed
+        if: steps.build_wifi.outcome == 'failure'
+        run: exit 1
 
       - name: Fail the job if rpisdio failed
         if: steps.build_sdio.outcome == 'failure'
