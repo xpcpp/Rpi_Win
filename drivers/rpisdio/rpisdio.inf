@@ -1,0 +1,44 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%Mfg%
+CatalogFile=rpisdio.cat
+DriverVer=01/01/2027,0.1.0.0
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%,,,""
+
+[SourceDisksFiles]
+rpisdio.sys = 1,,
+
+[Manufacturer]
+%Mfg%=Standard,NTarm64
+
+[Standard.NTarm64]
+%Desc%=Dev, SD\VID_02d0&PID_a9a6&FN_1
+
+[Dev.NT]
+CopyFiles=Files
+
+[Files]
+rpisdio.sys
+
+[Dev.NT.Services]
+AddService=rpisdio,0x00000002,Svc
+
+[Svc]
+DisplayName   = %Desc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\rpisdio.sys
+
+[Strings]
+Mfg  = "Rpi_Win"
+Disk = "rpisdio disk"
+Desc = "Raspberry Pi 4/400 WiFi SDIO function 1 (rpisdio)"
