@@ -1,0 +1,20 @@
+name: rpiproto-test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['rust/rpiproto/**', '.github/workflows/proto-test.yml']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust/rpiproto
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --lib
+      - name: Kernel target library
+        run: |
+          rustup target add aarch64-pc-windows-msvc
+          cargo build --release --target aarch64-pc-windows-msvc

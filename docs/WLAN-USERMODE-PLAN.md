@@ -1,3 +1,5 @@
+> SUPERSEDED: dekho docs/WLAN-KERNEL-PLAN.md (2027-01-01).
+
 # Pi 4/400 onboard WiFi on Windows 11 ARM64 - user-mode design (replaces the WiFiCx/NetAdapterCx attempt)
 
 ## Why the WiFiCx attempt was dropped
