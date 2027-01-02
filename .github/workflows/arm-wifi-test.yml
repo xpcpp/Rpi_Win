@@ -20,7 +20,7 @@ jobs:
         shell: powershell
         run: .\scripts\ci-wifi-test.ps1
       - name: Publish result
-        if: always()
+        if: ${{ !cancelled() }}
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}

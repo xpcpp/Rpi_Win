@@ -36,3 +36,4 @@ Faisla 2027-01-01. Yeh docs/WLAN-USERMODE-PLAN.md ki jagah leta hai.
 - Fix (code me, Pi par untested): DriverEntry kabhi fail na kare; disarmed ho to EvtDeviceAdd bina WiFiCx/NetAdapterCx calls ke plain device banaye.
 - K3 step 1 (disarmed) Pi par pass: load, plain device, remove/unload, koi naya dump nahi. Step 2 (Armed=1, WiFiCx) pending.
 - K3 step 2 (armed): WiFiCx init, adapter, Tx/Rx queues sab status 0; adapter 'Wi-Fi' Disconnected; BSOD nahi. Par pnputil /restart-device kernel me atak gaya (kill ke baad bhi). rpiwifi Start=4, restart ke baad cleanup. Agla: EvtWifiSendCommand me WDI command breadcrumbs, phir open/close/capabilities implement.
+- 2027-01-02 CI (windows-11-arm, 26200): hang ke do root cause fix: (1) DOT11_RESET(7) fail karne se OID_DOT11_RESET_REQUEST pending; (2) khaali EvtQueueCancel se StopDatapath wait. v0.3.4.0: restart+remove bina hang. Baaki: command 34 NOT_SUPPORTED -> FAILED_POST_START. Pi par abhi test nahi.
