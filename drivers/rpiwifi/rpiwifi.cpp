@@ -300,6 +300,39 @@ NTSTATUS EvtD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE TargetStat
     return STATUS_SUCCESS;
 }
 
+// Task commands need an M4 completion indication after the M3.
+static bool IsTask(UINT16 id)
+{
+    switch (id) {
+    case WDI_TASK_OPEN:
+    case WDI_TASK_CLOSE:
+    case WDI_TASK_SCAN:
+    case WDI_TASK_P2P_DISCOVER:
+    case WDI_TASK_CONNECT:
+    case WDI_TASK_DOT11_RESET:
+    case WDI_TASK_DISCONNECT:
+    case WDI_TASK_P2P_SEND_REQUEST_ACTION_FRAME:
+    case WDI_TASK_P2P_SEND_RESPONSE_ACTION_FRAME:
+    case WDI_TASK_SET_RADIO_STATE:
+    case WDI_TASK_CREATE_PORT:
+    case WDI_TASK_DELETE_PORT:
+    case WDI_TASK_START_AP:
+    case WDI_TASK_STOP_AP:
+    case WDI_TASK_SEND_AP_ASSOCIATION_RESPONSE:
+    case WDI_TASK_SET_READY_TO_RECEIVE_INDICATIONS:
+    case WDI_TASK_CHANGE_OPERATION_MODE:
+    case WDI_TASK_DELETE_PEER_STATE:
+    case WDI_TASK_ROAM:
+    case WDI_TASK_SEND_REQUEST_ACTION_FRAME:
+    case WDI_TASK_SEND_RESPONSE_ACTION_FRAME:
+    case WDI_TASK_IHV:
+    case WDI_TASK_REQUEST_FTM:
+        return true;
+    default:
+        return false;
+    }
+}
+
 VOID EvtWifiSendCommand(_In_ WDFDEVICE Device, _In_ WIFIREQUEST Request)
 {
     // Trace the first 64 WDI commands: Cmd_NN = message id, Cmd_Count = total seen.
@@ -311,17 +344,17 @@ VOID EvtWifiSendCommand(_In_ WDFDEVICE Device, _In_ WIFIREQUEST Request)
             Crumb(name, WifiRequestGetMessageId(Request));
         Crumb(L"Cmd_Count", (ULONG)n);
     }
-    // Commands WiFiCx needs during bring-up. Failing DOT11_RESET leaves
-    // OID_DOT11_RESET_REQUEST pending and deadlocks PnP on removal/shutdown.
+    // Every well-formed command is completed. A command failed with NOT_SUPPORTED left
+    // its OID pending (seen for DOT11_RESET and LOCATION_PRIVACY) and deadlocked PnP.
+    // Nothing is really executed yet: K4/K5 implement scan, connect and keys.
     UINT16 id = WifiRequestGetMessageId(Request);
     UINT inLen = 0, outLen = 0;
     auto hdr = static_cast<PWDI_MESSAGE_HEADER>(WifiRequestGetInOutBuffer(Request, &inLen, &outLen));
-    bool task = id == WDI_TASK_DOT11_RESET;
-    if (!hdr || inLen < sizeof(WDI_MESSAGE_HEADER) || outLen < sizeof(WDI_MESSAGE_HEADER) ||
-        (!task && id != WDI_SET_ADAPTER_CONFIGURATION && id != WDI_GET_STATISTICS)) {
+    if (!hdr || inLen < sizeof(WDI_MESSAGE_HEADER) || outLen < sizeof(WDI_MESSAGE_HEADER)) {
         WifiRequestComplete(Request, STATUS_NOT_SUPPORTED, 0);
         return;
     }
+    bool task = IsTask(id);
     WDI_MESSAGE_HEADER reply = *hdr;        // keeps PortId and TransactionId
     reply.Status = NDIS_STATUS_SUCCESS;
     hdr->Status = NDIS_STATUS_SUCCESS;
