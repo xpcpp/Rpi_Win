@@ -1,0 +1,26 @@
+name: arm-wifi-test
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/arm-wifi-test.yml', 'scripts/ci-wifi-test.ps1']
+jobs:
+  test:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load, arm, restart and remove rpiwifi
+        shell: powershell
+        run: .\scripts\ci-wifi-test.ps1
+      - name: Publish result
+        if: always()
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete arm-test-result --yes --cleanup-tag
+          $global:LASTEXITCODE = 0
+          gh release create arm-test-result (Get-ChildItem out\*).FullName --prerelease --target ${{ github.sha }} --title arm-test-result --notes run-${{ github.run_id }}
+          exit $LASTEXITCODE
