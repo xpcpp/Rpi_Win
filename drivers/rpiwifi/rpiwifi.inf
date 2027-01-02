@@ -9,7 +9,7 @@ Class       = NET
 ClassGuid   = {4d36e972-e325-11ce-bfc1-08002be10318}
 Provider    = %ManufacturerName%
 CatalogFile = rpiwifi.cat
-DriverVer   = 01/01/2027,0.3.3.0
+DriverVer   = 01/01/2027,0.3.4.0
 PnpLockdown = 1
 
 [DestinationDirs]

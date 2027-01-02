@@ -104,7 +104,9 @@ EVT_NET_ADAPTER_CREATE_TXQUEUE EvtAdapterCreateTxQueue;
 EVT_NET_ADAPTER_CREATE_RXQUEUE EvtAdapterCreateRxQueue;
 EVT_PACKET_QUEUE_ADVANCE EvtQueueAdvance;
 EVT_PACKET_QUEUE_SET_NOTIFICATION_ENABLED EvtQueueSetNotificationEnabled;
-EVT_PACKET_QUEUE_CANCEL EvtQueueCancel;
+EVT_PACKET_QUEUE_CANCEL EvtTxQueueCancel;
+EVT_PACKET_QUEUE_CANCEL EvtRxQueueCancel;
+EVT_PACKET_QUEUE_ADVANCE EvtTxQueueAdvance;
 typedef struct _RPIWIFI_QUEUE { ULONG Reserved; } RPIWIFI_QUEUE, *PRPIWIFI_QUEUE;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RPIWIFI_QUEUE, GetQueueCtx)
 static VOID EvtQueueDestroy(_In_ WDFOBJECT Object) { UNREFERENCED_PARAMETER(Object); }
@@ -398,7 +400,7 @@ NTSTATUS EvtAdapterCreateTxQueue(_In_ NETADAPTER Adapter, _Inout_ NETTXQUEUE_INI
     WDF_OBJECT_ATTRIBUTES attr;
     NETPACKETQUEUE q;
     UNREFERENCED_PARAMETER(Adapter);
-    NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtQueueAdvance, EvtQueueSetNotificationEnabled, EvtQueueCancel);
+    NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtTxQueueAdvance, EvtQueueSetNotificationEnabled, EvtTxQueueCancel);
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
     // A context type is mandatory here, otherwise queue creation fails and PnP/shutdown hang.
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_QUEUE);
@@ -412,7 +414,7 @@ NTSTATUS EvtAdapterCreateRxQueue(_In_ NETADAPTER Adapter, _Inout_ NETRXQUEUE_INI
     WDF_OBJECT_ATTRIBUTES attr;
     NETPACKETQUEUE q;
     UNREFERENCED_PARAMETER(Adapter);
-    NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtQueueAdvance, EvtQueueSetNotificationEnabled, EvtQueueCancel);
+    NET_PACKET_QUEUE_CONFIG_INIT(&qcfg, EvtQueueAdvance, EvtQueueSetNotificationEnabled, EvtRxQueueCancel);
     WDF_OBJECT_ATTRIBUTES_INIT(&attr);
     // A context type is mandatory here, otherwise queue creation fails and PnP/shutdown hang.
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, RPIWIFI_QUEUE);
@@ -422,4 +424,24 @@ NTSTATUS EvtAdapterCreateRxQueue(_In_ NETADAPTER Adapter, _Inout_ NETRXQUEUE_INI
 
 VOID EvtQueueAdvance(_In_ NETPACKETQUEUE Queue) { UNREFERENCED_PARAMETER(Queue); }
 VOID EvtQueueSetNotificationEnabled(_In_ NETPACKETQUEUE Queue, _In_ BOOLEAN NotificationEnabled) { UNREFERENCED_PARAMETER(Queue); UNREFERENCED_PARAMETER(NotificationEnabled); }
-VOID EvtQueueCancel(_In_ NETPACKETQUEUE Queue) { UNREFERENCED_PARAMETER(Queue); }
+// No link yet: hand every posted packet straight back.
+static VOID ReturnTx(const NET_RING_COLLECTION *rings)
+{
+    NET_RING *packets = NetRingCollectionGetPacketRing(rings);
+    NET_RING *fragments = NetRingCollectionGetFragmentRing(rings);
+    packets->BeginIndex = packets->EndIndex;
+    fragments->BeginIndex = fragments->EndIndex;
+}
+VOID EvtTxQueueAdvance(_In_ NETPACKETQUEUE Queue) { ReturnTx(NetTxQueueGetRingCollection(Queue)); }
+// NetAdapterCx waits in StopDatapath until cancel has emptied the rings.
+VOID EvtTxQueueCancel(_In_ NETPACKETQUEUE Queue) { ReturnTx(NetTxQueueGetRingCollection(Queue)); }
+VOID EvtRxQueueCancel(_In_ NETPACKETQUEUE Queue)
+{
+    const NET_RING_COLLECTION *rings = NetRxQueueGetRingCollection(Queue);
+    NET_RING *packets = NetRingCollectionGetPacketRing(rings);
+    NET_RING *fragments = NetRingCollectionGetFragmentRing(rings);
+    for (UINT32 i = packets->BeginIndex; i != packets->EndIndex; i = NetRingIncrementIndex(packets, i))
+        NetRingGetPacketAtIndex(packets, i)->Ignore = 1;
+    packets->BeginIndex = packets->EndIndex;
+    fragments->BeginIndex = fragments->EndIndex;
+}

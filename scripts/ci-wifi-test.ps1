@@ -86,7 +86,7 @@ Set-ItemProperty "$svc\Parameters" Armed 1 -Type DWord
 
 # Names of the WDI message ids seen in the breadcrumbs
 Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -Recurse -Include *wdi*.h,*wdi*.hpp,*wificx*.h -ErrorAction SilentlyContinue |
-  Select-String -Pattern '(=|\s)\s*(7|85|0x7|0x55)\s*(,|$)' | Select-Object -First 40 | ForEach-Object { "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" } | Set-Content out\ids.txt
+  Where-Object Name -eq 'dot11wificxintf.h' | Select-Object -First 1 | Select-String -Pattern '^#define\s+WDI_(TASK|SET|GET|ABORT)\w*\s+\d+\s*$' | ForEach-Object { "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" } | Set-Content out\ids.txt
 $ok = Step 'restart-armed' pnputil.exe "/restart-device `"$dev`"" 240
 if ($ok) {
   Start-Sleep 30
