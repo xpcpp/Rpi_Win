@@ -32,3 +32,5 @@ Faisla 2027-01-01. Yeh docs/WLAN-USERMODE-PLAN.md ki jagah leta hai.
 - Crumbs nahi bane: andaza hai ki crash load/class binding ke aas-paas hua, jahan Armed gate nahi bachata. Root cause unproven.
 - Doosra suspect: usi boot me pehle chala rpisdio K2 run (pool corruption baad me pakdi gayi ho sakti hai).
 - Jab tak dump analyze na ho, rpiwifi install mat karo. Device, package, service hata diye gaye.
+- CDB analysis: 0x13A arg1=8 (double free). Stack: rpiwifi DriverEntry stub -> WdfVersionUnbind -> WDFLDR!DereferenceVersion -> FxFreeDriverGlobals. Status 0xC00000BB stack par: Armed gate ka DriverEntry se fail return hi trigger laga.
+- Fix (pending): DriverEntry kabhi fail na kare; disarmed ho to EvtDeviceAdd bina WiFiCx/NetAdapterCx calls ke plain device banaye.
