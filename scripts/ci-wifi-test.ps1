@@ -97,6 +97,15 @@ if ($ok) {
   L "status $((Get-PnpDevice -InstanceId $dev).Status) $((Get-PnpDevice -InstanceId $dev).Problem)"
   L "crumbs:`n$(Crumbs)"
   L ((Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object InterfaceDescription -like '*Raspberry*' | Format-List Name,Status | Out-String).Trim())
-  $ok = Step 'remove' pnputil.exe "/remove-device `"$dev`"" 240
+  for ($i = 1; $ok -and $i -le 5; $i++) {
+    $ok = (Step "disable-$i" pnputil.exe "/disable-device `"$dev`"" 180) -and
+          (&{ Set-ItemProperty "$svc\Parameters" Armed 1 -Type DWord; $true }) -and
+          (Step "enable-$i" pnputil.exe "/enable-device `"$dev`"" 180)
+    if ($ok) { Start-Sleep 15; Set-ItemProperty "$svc\Parameters" Armed 1 -Type DWord; $ok = Step "restart-$i" pnputil.exe "/restart-device `"$dev`"" 180 }
+    if ($ok) { Start-Sleep 15; L "cycle $i status $((Get-PnpDevice -InstanceId $dev).Status) $((Get-PnpDevice -InstanceId $dev).Problem)" }
+    # The arm is one-shot: re-arm so the next cycle exercises WiFiCx again.
+    Set-ItemProperty "$svc\Parameters" Armed 1 -Type DWord
+  }
+  if ($ok) { $ok = Step 'remove' pnputil.exe "/remove-device `"$dev`"" 240 }
 }
 L $(if ($ok) { 'RESULT: PASS (no hang)' } else { 'RESULT: HANG' })
