@@ -1,0 +1,29 @@
+name: arm-probe
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/arm-probe.yml']
+jobs:
+  probe:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - name: Can this runner load our test-signed ARM64 driver?
+        run: |
+          $ErrorActionPreference = 'Continue'
+          function Note($t, $v) { $s = (($v | Out-String).Trim() -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'); Write-Host "::notice title=$t::$s" }
+          $os = Get-CimInstance Win32_OperatingSystem
+          Note 'os' "$($os.Caption) $($os.Version) $env:PROCESSOR_ARCHITECTURE"
+          Note 'bcd' (bcdedit /enum '{current}')
+          Note 'secureboot' $(try { Confirm-SecureBootUEFI } catch { $_.Exception.Message })
+          Note 'virtualization' (Get-CimInstance Win32_ComputerSystem | Format-List HypervisorPresent, Model)
+          Note 'set-testsigning' (bcdedit /set testsigning on 2>&1)
+          Invoke-WebRequest https://github.com/${{ github.repository }}/releases/download/ci-latest/bcm2836sdhc-arm64.zip -OutFile p.zip
+          Expand-Archive p.zip pkg -Force
+          foreach ($s in 'Root','TrustedPublisher') { Import-Certificate -FilePath pkg\rpi_win_ci_signing.cer -CertStoreLocation Cert:\LocalMachine\$s | Out-Null }
+          Note 'signature' (Get-AuthenticodeSignature pkg\rpiwifi\rpiwifi.sys).Status
+          Copy-Item pkg\rpiwifi\rpiwifi.sys $env:SystemRoot\System32\drivers\rpiprobe.sys
+          Note 'create' (sc.exe create rpiprobe type= kernel binPath= System32\drivers\rpiprobe.sys 2>&1)
+          Note 'start-now-without-reboot' (sc.exe start rpiprobe 2>&1)
+          Note 'netadaptercx-wificx' (Get-ChildItem $env:SystemRoot\System32\drivers\*Cx*.sys | Where-Object Name -match 'wifi|netadapter' | ForEach-Object Name)
+          exit 0
