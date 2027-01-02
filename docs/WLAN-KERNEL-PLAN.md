@@ -34,3 +34,4 @@ Faisla 2027-01-01. Yeh docs/WLAN-USERMODE-PLAN.md ki jagah leta hai.
 - Jab tak dump analyze na ho, rpiwifi install mat karo. Device, package, service hata diye gaye.
 - CDB analysis: 0x13A arg1=8 (double free). Stack: rpiwifi DriverEntry stub -> WdfVersionUnbind -> WDFLDR!DereferenceVersion -> FxFreeDriverGlobals. Status 0xC00000BB stack par: Armed gate ka DriverEntry se fail return hi trigger laga.
 - Fix (code me, Pi par untested): DriverEntry kabhi fail na kare; disarmed ho to EvtDeviceAdd bina WiFiCx/NetAdapterCx calls ke plain device banaye.
+- K3 step 1 (disarmed) Pi par pass: load, plain device, remove/unload, koi naya dump nahi. Step 2 (Armed=1, WiFiCx) pending.
