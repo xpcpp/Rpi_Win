@@ -35,3 +35,4 @@ Faisla 2027-01-01. Yeh docs/WLAN-USERMODE-PLAN.md ki jagah leta hai.
 - CDB analysis: 0x13A arg1=8 (double free). Stack: rpiwifi DriverEntry stub -> WdfVersionUnbind -> WDFLDR!DereferenceVersion -> FxFreeDriverGlobals. Status 0xC00000BB stack par: Armed gate ka DriverEntry se fail return hi trigger laga.
 - Fix (code me, Pi par untested): DriverEntry kabhi fail na kare; disarmed ho to EvtDeviceAdd bina WiFiCx/NetAdapterCx calls ke plain device banaye.
 - K3 step 1 (disarmed) Pi par pass: load, plain device, remove/unload, koi naya dump nahi. Step 2 (Armed=1, WiFiCx) pending.
+- K3 step 2 (armed): WiFiCx init, adapter, Tx/Rx queues sab status 0; adapter 'Wi-Fi' Disconnected; BSOD nahi. Par pnputil /restart-device kernel me atak gaya (kill ke baad bhi). rpiwifi Start=4, restart ke baad cleanup. Agla: EvtWifiSendCommand me WDI command breadcrumbs, phir open/close/capabilities implement.
