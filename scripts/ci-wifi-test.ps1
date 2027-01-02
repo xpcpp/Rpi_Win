@@ -56,7 +56,7 @@ function Analyze($why) {
     $cdb = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers" -Recurse -Filter cdb.exe | Where-Object FullName -match '\\arm64\\' | Select-Object -First 1
   }
   if (-not $cdb) { L 'no cdb'; return }
-  $cmds = '.reload /f; .echo ==PNPUTIL; !process 0 17 pnputil.exe; .echo ==RPIWIFI; !stacks 2 rpiwifi; .echo ==WIFICX; !stacks 2 WifiCx; .echo ==NETCX; !stacks 2 NetAdapterCx; .echo ==NDIS; !stacks 2 ndis; .echo ==PNP; !stacks 2 nt!Pnp; .echo ==WDFLOG; .load wdfkd; !wdfkd.wdflogdump rpiwifi; .echo ==END; q'
+  $cmds = '.reload /f; .echo ==PNPUTIL; !process 0 17 pnputil.exe; .echo ==RPIWIFI; !stacks 2 rpiwifi; .echo ==WIFICX; !stacks 2 WifiCx; .echo ==NETCX; !stacks 2 NetAdapterCx; .echo ==NDIS; !stacks 2 ndis; .echo ==PNP; !stacks 2 nt!Pnp; .echo ==NWIFI; !stacks 2 nwifi; .echo ==OID; .load ndiskd; !ndiskd.oid; .echo ==ADAPTER; !ndiskd.netadapter; .echo ==WDFLOG; .load wdfkd; !wdfkd.wdflogdump rpiwifi; .echo ==CXLOG; !wdfkd.wdflogdump WifiCx; .echo ==NXLOG; !wdfkd.wdflogdump NetAdapterCx; .echo ==END; q'
   & $cdb.FullName -z live.dmp -y 'srv*C:\sym*https://msdl.microsoft.com/download/symbols' -c $cmds -logo out\cdb.txt | Out-Null
   L "cdb lines: $((Get-Content out\cdb.txt).Count)"
 }
@@ -84,6 +84,9 @@ L "status $((Get-PnpDevice -InstanceId $dev).Status) $((Get-PnpDevice -InstanceI
 New-Item "$svc\Parameters" -Force | Out-Null
 Set-ItemProperty "$svc\Parameters" Armed 1 -Type DWord
 
+# Names of the WDI message ids seen in the breadcrumbs
+Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -Recurse -Include *wdi*.h,*wdi*.hpp,*wificx*.h -ErrorAction SilentlyContinue |
+  Select-String -Pattern '(=|\s)\s*(7|85|0x7|0x55)\s*(,|$)' | Select-Object -First 40 | ForEach-Object { "$($_.Filename):$($_.LineNumber): $($_.Line.Trim())" } | Set-Content out\ids.txt
 $ok = Step 'restart-armed' pnputil.exe "/restart-device `"$dev`"" 240
 if ($ok) {
   Start-Sleep 30
