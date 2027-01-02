@@ -318,7 +318,7 @@ VOID EvtWifiSendCommand(_In_ WDFDEVICE Device, _In_ WIFIREQUEST Request)
     auto hdr = static_cast<PWDI_MESSAGE_HEADER>(WifiRequestGetInOutBuffer(Request, &inLen, &outLen));
     bool task = id == WDI_TASK_DOT11_RESET;
     if (!hdr || inLen < sizeof(WDI_MESSAGE_HEADER) || outLen < sizeof(WDI_MESSAGE_HEADER) ||
-        (!task && id != WDI_SET_ADAPTER_CONFIGURATION)) {
+        (!task && id != WDI_SET_ADAPTER_CONFIGURATION && id != WDI_GET_STATISTICS)) {
         WifiRequestComplete(Request, STATUS_NOT_SUPPORTED, 0);
         return;
     }
