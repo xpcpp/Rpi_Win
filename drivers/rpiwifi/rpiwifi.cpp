@@ -300,7 +300,6 @@ NTSTATUS EvtD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE TargetStat
 
 VOID EvtWifiSendCommand(_In_ WDFDEVICE Device, _In_ WIFIREQUEST Request)
 {
-    UNREFERENCED_PARAMETER(Device);
     // Trace the first 64 WDI commands: Cmd_NN = message id, Cmd_Count = total seen.
     static volatile LONG count;
     LONG n = InterlockedIncrement(&count);
@@ -310,7 +309,36 @@ VOID EvtWifiSendCommand(_In_ WDFDEVICE Device, _In_ WIFIREQUEST Request)
             Crumb(name, WifiRequestGetMessageId(Request));
         Crumb(L"Cmd_Count", (ULONG)n);
     }
-    WifiRequestComplete(Request, STATUS_NOT_SUPPORTED, 0);
+    // Commands WiFiCx needs during bring-up. Failing DOT11_RESET leaves
+    // OID_DOT11_RESET_REQUEST pending and deadlocks PnP on removal/shutdown.
+    UINT16 id = WifiRequestGetMessageId(Request);
+    UINT inLen = 0, outLen = 0;
+    auto hdr = static_cast<PWDI_MESSAGE_HEADER>(WifiRequestGetInOutBuffer(Request, &inLen, &outLen));
+    bool task = id == WDI_TASK_DOT11_RESET;
+    if (!hdr || inLen < sizeof(WDI_MESSAGE_HEADER) || outLen < sizeof(WDI_MESSAGE_HEADER) ||
+        (!task && id != WDI_SET_ADAPTER_CONFIGURATION)) {
+        WifiRequestComplete(Request, STATUS_NOT_SUPPORTED, 0);
+        return;
+    }
+    WDI_MESSAGE_HEADER reply = *hdr;        // keeps PortId and TransactionId
+    reply.Status = NDIS_STATUS_SUCCESS;
+    hdr->Status = NDIS_STATUS_SUCCESS;
+    WifiRequestComplete(Request, STATUS_SUCCESS, sizeof(WDI_MESSAGE_HEADER));   // M3
+
+    if (task) {                             // M4: task completion indication
+        WDF_OBJECT_ATTRIBUTES a;
+        WDF_OBJECT_ATTRIBUTES_INIT(&a);
+        a.ParentObject = Device;
+        WDFMEMORY mem;
+        PVOID data;
+        NTSTATUS st = WdfMemoryCreate(&a, NonPagedPoolNx, 'iWpR', sizeof(reply), &mem, &data);
+        if (NT_SUCCESS(st)) {
+            RtlCopyMemory(data, &reply, sizeof(reply));
+            WifiDeviceReceiveIndication(Device, id, mem);
+            WdfObjectDelete(mem);
+        }
+        if (KeGetCurrentIrql() == PASSIVE_LEVEL) Crumb(L"M4_Status", (ULONG)st);
+    }
 }
 
 NTSTATUS EvtWifiCreateWfdDevice(_In_ WDFDEVICE Device, _In_ WIFIDIRECT_DEVICE_INIT *WifiDirectDeviceInit)
