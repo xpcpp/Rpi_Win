@@ -204,19 +204,28 @@ static NTSTATUS SetCapabilities(_In_ WDFDEVICE Device)
     return st;
 }
 
+static WCHAR g_RegPathBuf[260];
+static UNICODE_STRING g_RegPath;
+
+// One-shot gate: Armed=1 allows exactly one device start to use WiFiCx.
+static BOOLEAN TakeArm()
+{
+    ULONG armed = ReadParamDword(&g_RegPath, L"Armed", 0);
+    Crumb(L"A_Armed", armed);
+    return armed == 1 && NT_SUCCESS(WriteParamDword(&g_RegPath, L"Armed", 0));
+}
+
 extern "C" NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath);
 extern "C" NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG cfg;
     NTSTATUS st;
     CrumbInit(RegistryPath);
-    // One-shot gate: Armed=1 allows exactly one load. Anything else refuses to load.
-    {
-        ULONG armed = ReadParamDword(RegistryPath, L"Armed", 0);
-        Crumb(L"A_Armed", armed);
-        if (armed != 1) return STATUS_NOT_SUPPORTED;
-        if (!NT_SUCCESS(WriteParamDword(RegistryPath, L"Armed", 0))) return STATUS_NOT_SUPPORTED;
-    }
+    // DriverEntry must not fail on purpose: failing it with class extensions bound
+    // double-freed in WDF unbind (BugCheck 0x13A). The arm gate lives in EvtDeviceAdd.
+    g_RegPath.Buffer = g_RegPathBuf;
+    g_RegPath.MaximumLength = sizeof(g_RegPathBuf);
+    RtlCopyUnicodeString(&g_RegPath, RegistryPath);
     Crumb(L"A_DriverEntry", 1);
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
     st = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
@@ -234,6 +243,12 @@ NTSTATUS EvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     UNREFERENCED_PARAMETER(Driver);
 
     Crumb(L"B_DeviceAdd", 1);
+    if (!TakeArm()) {
+        // Disarmed: a plain device with no NetAdapterCx/WiFiCx calls.
+        st = WdfDeviceCreate(&DeviceInit, WDF_NO_OBJECT_ATTRIBUTES, &dev);
+        Crumb(L"B_PlainDevice", (ULONG)st);
+        return st;
+    }
     st = NetDeviceInitConfig(DeviceInit);
     Crumb(L"B_NetDeviceInitConfig", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
