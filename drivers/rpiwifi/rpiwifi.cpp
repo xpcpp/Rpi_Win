@@ -2,6 +2,7 @@
 // Every WiFiCx command is still completed as not supported (K4 implements them).
 // The chip is not touched here; rpisdio owns it.
 #include <ntddk.h>
+#include <ntstrsafe.h>
 #include <wdf.h>
 #include <netadaptercx.h>
 #include <wificx.h>
@@ -300,6 +301,15 @@ NTSTATUS EvtD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE TargetStat
 VOID EvtWifiSendCommand(_In_ WDFDEVICE Device, _In_ WIFIREQUEST Request)
 {
     UNREFERENCED_PARAMETER(Device);
+    // Trace the first 64 WDI commands: Cmd_NN = message id, Cmd_Count = total seen.
+    static volatile LONG count;
+    LONG n = InterlockedIncrement(&count);
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL) {
+        WCHAR name[16];
+        if (n <= 64 && NT_SUCCESS(RtlStringCchPrintfW(name, RTL_NUMBER_OF(name), L"Cmd_%02ld", n)))
+            Crumb(name, WifiRequestGetMessageId(Request));
+        Crumb(L"Cmd_Count", (ULONG)n);
+    }
     WifiRequestComplete(Request, STATUS_NOT_SUPPORTED, 0);
 }
 
