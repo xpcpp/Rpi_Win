@@ -1,10 +1,15 @@
 name: arm-wifi-test
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/arm-wifi-test.yml', 'scripts/ci-wifi-test.ps1']
+  workflow_run:
+    workflows: [build-bcm2836sdhc]
+    types: [completed]
+concurrency:
+  group: arm-wifi-test
+  cancel-in-progress: true
 jobs:
   test:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-11-arm
     timeout-minutes: 45
     permissions:

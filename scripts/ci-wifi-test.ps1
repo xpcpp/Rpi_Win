@@ -74,6 +74,10 @@ Invoke-WebRequest https://github.com/$env:GITHUB_REPOSITORY/releases/download/ci
 Expand-Archive p.zip pkg -Force
 foreach ($s in 'Root','TrustedPublisher') { Import-Certificate -FilePath pkg\rpi_win_ci_signing.cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
 $inf = (Resolve-Path pkg\rpiwifi\rpiwifi.inf).Path
+# Never test a package that does not match the checked-out source.
+$want = (Select-String drivers\rpiwifi\rpiwifi.inf -Pattern '^DriverVer').Line
+$got = (Select-String $inf -Pattern '^DriverVer').Line
+if ($want -ne $got) { L "RESULT: STALE PACKAGE (source '$want', package '$got')"; exit 1 }
 L "os $([Environment]::OSVersion.Version); $((Select-String $inf -Pattern '^DriverVer').Line)"
 
 $dev = [T]::Create()
